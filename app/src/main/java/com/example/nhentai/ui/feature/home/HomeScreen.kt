@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -50,6 +51,8 @@ import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.PageBar
+import com.example.nhentai.ui.component.PageBarDefaults
+import com.example.nhentai.ui.feature.search.SearchField
 import com.example.nhentai.ui.component.TopFloatingPill
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
@@ -65,6 +68,8 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
 @Composable
 fun HomeRoute(
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    /** Opens the search screen; the pill at the top is only an entry point. */
+    onSearchClick: () -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: HomeViewModel = hiltViewModel(),
@@ -79,6 +84,8 @@ fun HomeRoute(
     // user had scrolled to was lost. `rememberSaveable` keeps it across that
     // round trip, so returning to the list lands where it was left.
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+
+
 
     // Hide the bottom bar and the tab row while scrolling so the artwork gets the
     // full screen. The scope is handed to ChromeVisibility so it can animate the
@@ -126,21 +133,18 @@ fun HomeRoute(
     //
     // Without this, returning from a detail screen re-ran the reset: a
     // `LaunchedEffect` restarts whenever this composable re-enters the composition,
-    // and although neither `currentPage` nor `selectedTab` had changed, the call
-    // still happened and undid the restored scroll position. Recording the pair
-    // makes the first pass after a return a no-op.
-    // Seeded with the state starts at, not a sentinel: a sentinel made the first
-    // pass differ from it, so opening the screen reset an already-top list and
+    // and although `currentPage` had not changed, the call still happened and undid
+    // the restored scroll position. Recording the page makes the first pass after a
+    // return a no-op.
+    //
+    // Seeded with the page the state starts at, not a sentinel: a sentinel made the
+    // first pass differ from it, so opening the screen reset an already-top list and
     // held the scroll lock for two frames doing it.
     var resetForPage by rememberSaveable { mutableStateOf(uiState.currentPage) }
-    var resetForTab by rememberSaveable { mutableStateOf(uiState.selectedTab) }
 
-    LaunchedEffect(uiState.currentPage, uiState.selectedTab) {
-        if (resetForPage == uiState.currentPage && resetForTab == uiState.selectedTab) {
-            return@LaunchedEffect
-        }
+    LaunchedEffect(uiState.currentPage) {
+        if (resetForPage == uiState.currentPage) return@LaunchedEffect
         resetForPage = uiState.currentPage
-        resetForTab = uiState.selectedTab
 
         // Keeps whatever the user currently had: shown stays shown, hidden stays
         // hidden. Forcing it visible would contradict the requirement that a page
@@ -160,11 +164,18 @@ fun HomeRoute(
 
     Scaffold(
         modifier = modifier,
+        // No automatic insets.
+        //
+        // The app's Scaffold already reserves the bottom bar and the system
+        // navigation area in `innerPadding`, and passes that down through the
+        // NavHost's padding. Applying the window insets here as well would count
+        // the navigation bar twice.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         HomeContent(
             uiState = uiState,
-            onTabSelected = viewModel::selectTab,
+            onSearchClick = onSearchClick,
             onGalleryClick = onGalleryClick,
             onRetry = {
                 viewModel.retry()
@@ -174,6 +185,7 @@ fun HomeRoute(
             onPrevious = viewModel::goToPreviousPage,
             onNext = viewModel::goToNextPage,
             onLast = viewModel::goToLastPage,
+            onGoToPage = viewModel::goToPage,
             gridState = gridState,
             // The tab row lives in the top inset and shares the chrome fraction
             // with the bottom bar, so scrolling hides both together.
@@ -185,13 +197,14 @@ fun HomeRoute(
 @Composable
 private fun HomeContent(
     uiState: HomeUiState,
-    onTabSelected: (HomeTab) -> Unit,
+    onSearchClick: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
     onRetry: () -> Unit,
     onFirst: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onLast: () -> Unit,
+    onGoToPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
     chromeFraction: Float = 1f,
@@ -218,7 +231,7 @@ private fun HomeContent(
     // Seeded with a rough value rather than 0 so the first frame reserves roughly
     // the right space. Starting at 0 caused a visible jump once `onSizeChanged`
     // reported the real height one frame later.
-    var pagerHeight by remember { mutableStateOf(68.dp) }
+    var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
 
     when {
         uiState.isLoading && uiState.galleries.isEmpty() -> {
@@ -251,8 +264,8 @@ private fun HomeContent(
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
+                    start = GRID_SPACING,
+                    end = GRID_SPACING,
                     // The status-bar inset is always kept so no gallery lands under
                     // the clock, and the pill's slot is its measured height. Neither
                     // scales with the chrome any more: the tab switch is fixed, so
@@ -264,8 +277,8 @@ private fun HomeContent(
                     // is the pager's *measured* footprint, not a constant.
                     bottom = pagerHeight + 12.dp,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(GRID_SPACING),
+                verticalArrangement = Arrangement.spacedBy(GRID_SPACING),
             ) {
                 uiState.configError?.let { configError ->
                     item(key = "config-error", span = { GridItemSpan(maxLineSpan) }) {
@@ -295,20 +308,16 @@ private fun HomeContent(
                 }
             }
 
-            // Top chrome: the Latest/Popular switch.
+            // Top chrome: the search entry point.
             //
-            // Pulled out of the grid so it stays pinned while the list scrolls,
-            // and driven by the same `chromeFraction` as the bottom bar so a
-            // downward scroll hides both and an upward scroll brings both back.
-            TopTabBar(
-                selected = uiState.selectedTab,
-                onSelect = onTabSelected,
+            // Pinned above the grid and driven by the same `chromeFraction` as the
+            // bottom bar, so scrolling hides both and scrolling back brings both
+            // back. Not editable here -- tapping it opens the search screen, where
+            // typing and results live together.
+            HomeSearchPill(
+                onClick = onSearchClick,
                 onHeightChanged = { pillHeight = it },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    // Wrap the pill around its content instead of stretching it
-                    // across the screen, matching the pager's proportions.
-                    .wrapContentWidth(),
+                modifier = Modifier.align(Alignment.TopCenter),
             )
 
             // The pager sits directly on top of the bottom navigation bar.
@@ -324,6 +333,7 @@ private fun HomeContent(
                 onPrevious = onPrevious,
                 onNext = onNext,
                 onLast = onLast,
+                onGoToPage = onGoToPage,
                 onHeightChanged = { pagerHeight = it },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -347,9 +357,8 @@ private fun HomeContent(
  * `return` would make it pop in and out instead of moving.
  */
 @Composable
-private fun TopTabBar(
-    selected: HomeTab,
-    onSelect: (HomeTab) -> Unit,
+private fun HomeSearchPill(
+    onClick: () -> Unit,
     onHeightChanged: (Dp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -359,37 +368,51 @@ private fun TopTabBar(
     // space rather than a guess at it.
     var measuredHeight by remember { mutableStateOf(0.dp) }
 
-    // Fixed in place.
-    //
-    // The tab switch used to slide away with the bottom bar. It no longer does: it
-    // is the only way to change between Latest and Popular, and a control that has
-    // to be scrolled back for is worse than the small amount of screen it costs.
-    // The bottom bar still hides on scroll -- that one is navigation, not a filter.
+    // Fixed in place, like Home's tab switch was: it is the entry point to search
+    // from the whole feed, and a field that has to be scrolled back for is worse
+    // than the small amount of screen it costs.
     //
     // Pushed down by [PILL_TOP_OVERLAP] so there is a little air between the pill
-    // and the status bar, rather than the pill starting flush against it.
+    // and the status bar rather than the pill starting flush against it.
     TopFloatingPill(
-        modifier = modifier.onSizeChanged { size ->
-            val height = with(density) { size.height.toDp() }
-            if (height != measuredHeight) {
-                measuredHeight = height
-                onHeightChanged(height)
-            }
-        },
+        modifier = modifier
+            // Inset by the same amount as the grid's content, so the pill's edges
+            // line up with the cards below it. Filling the screen width made it
+            // wider than the artwork by exactly that inset on each side, which
+            // looked like a mistake rather than a choice.
+            .padding(horizontal = GRID_SPACING)
+            .fillMaxWidth()
+            .onSizeChanged { size ->
+                val height = with(density) { size.height.toDp() }
+                if (height != measuredHeight) {
+                    measuredHeight = height
+                    onHeightChanged(height)
+                }
+            },
         extraTopPadding = PILL_TOP_OVERLAP,
     ) {
-        // The pill simply wraps the row — no explicit height and no padding.
-        //
-        // `SegmentedButton` enforces a 48dp touch target regardless of any height
-        // set on it, so constraining the row to 36dp made the buttons overflow the
-        // pill: the background ended up shorter than the content it was meant to
-        // hug. Letting the row size itself keeps background and content identical.
-        HomeTabRow(
-            selected = selected,
-            onSelect = onSelect,
+        // Reuses the search screen's field in its read-only form: same pill, same
+        // placeholder, but a tap opens the search screen instead of typing here.
+        // No horizontal padding of its own -- the pill already carries it.
+        SearchField(
+            value = TextFieldValue(""),
+            onValueChange = {},
+            tokens = emptyList(),
+            onClear = {},
+            readOnly = true,
+            onReadOnlyClick = onClick,
         )
     }
 }
+
+/**
+ * Edge spacing of the gallery grid.
+ *
+ * Used for the grid's content padding and its item spacing, and for the search
+ * pill above it, so the pill's edges are flush with the cards below rather than a
+ * couple of dozen pixels wider.
+ */
+private val GRID_SPACING = 12.dp
 
 /**
  * Air between the status bar and the tab pill.

@@ -1,0 +1,223 @@
+package com.example.nhentai.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** One DataStore instance per process, as the delegate requires. */
+private val Context.readingProgressDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "reading_progress",
+)
+
+/** Where a gallery was left off. */
+data class ReadingProgress(
+    /** 1-based page number, as the reader displays it. */
+    val page: Int,
+    /** Total pages at the time of writing, so "finished" can be judged later. */
+    val pageCount: Int,
+    /** Epoch millis, used only to evict the oldest entries. */
+    val updatedAt: Long,
+) {
+    /**
+     * True when the last page read was the last page there is.
+     *
+     * Compared against the count recorded alongside rather than against the API's
+     * current count: a gallery that gained pages since would otherwise stop being
+     * "finished", and the reader would offer to continue from a page that is no
+     * longer near the end.
+     */
+    val isFinished: Boolean get() = pageCount > 0 && page >= pageCount
+}
+
+/**
+ * Remembers which page each gallery was left on.
+ *
+ * # Storage
+ *
+ * Preferences DataStore, one entry per gallery, keyed by id. A database table would
+ * be the obvious alternative, but the only query ever made is "the progress for
+ * *this* gallery" -- there is no list, no join, and no sorting by anything except
+ * age, which is only needed for eviction. A key-value store answers that in one
+ * read and adds no schema to migrate.
+ *
+ * # Eviction
+ *
+ * Capped at [MAX_TRACKED_GALLERIES] entries. Someone who reads hundreds of
+ * galleries would otherwise accumulate a key for every one of them forever, and the
+ * entries that matter -- the recent ones -- are last, so the oldest are dropped
+ * first.
+ */
+@Singleton
+class ReadingProgressStore @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+
+    private val dataStore = context.readingProgressDataStore
+
+    /**
+     * Outlives any screen.
+     *
+     * Used only by [recordInBackground], whose caller is shutting down and can no
+     * longer provide a scope of its own.
+     */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Progress for every tracked gallery, keyed by id. */
+    val all: Flow<Map<Long, ReadingProgress>> = dataStore.data
+        .catch { throwable ->
+            // A corrupt file must not take the reader down with it; the next write
+            // repairs it.
+            if (throwable is IOException) emit(emptyPreferences()) else throw throwable
+        }
+        .map { prefs -> prefs.toProgressMap() }
+
+    /**
+     * Progress for one gallery, or null when it has never been opened.
+     *
+     * Suspending and read-once rather than a Flow: the only consumer wants the
+     * value at the moment the screen opens, not a stream of updates.
+     */
+    suspend fun progressFor(galleryId: Long): ReadingProgress? =
+        dataStore.data
+            .catch { throwable ->
+                if (throwable is IOException) emit(emptyPreferences()) else throw throwable
+            }
+            .map { prefs -> prefs.toProgressMap()[galleryId] }
+            .first()
+
+    /**
+     * Records that [galleryId] was left on [page].
+     *
+     * Called once when the reader closes, not on every scroll: a write per page
+     * would mean a disk write every few hundred milliseconds while scrolling, for
+     * a value only ever read when the gallery is opened again.
+     */
+    suspend fun record(galleryId: Long, page: Int, pageCount: Int) {
+        if (page <= 0 || pageCount <= 0) return
+
+        dataStore.edit { prefs ->
+            prefs[prefKey(galleryId)] = encode(page, pageCount, System.currentTimeMillis())
+            evictOldest(prefs)
+        }
+    }
+
+    /** Forgets one gallery, used when its download is deleted. */
+    suspend fun forget(galleryId: Long) {
+        dataStore.edit { prefs -> prefs.remove(prefKey(galleryId)) }
+    }
+
+    /**
+     * Forgets every gallery.
+     *
+     * Offered from Settings because progress is otherwise only removable one
+     * gallery at a time, and only for galleries that were downloaded. Someone who
+     * read a lot of galleries online has no other way to start over.
+     */
+    suspend fun clearAll() {
+        dataStore.edit { prefs ->
+            prefs.toProgressMap().keys.forEach { id -> prefs.remove(prefKey(id)) }
+        }
+    }
+
+    /** How many galleries currently keep a remembered position. */
+    suspend fun trackedCount(): Int = dataStore.data
+        .catch { throwable ->
+            if (throwable is IOException) emit(emptyPreferences()) else throw throwable
+        }
+        .map { prefs -> prefs.toProgressMap().size }
+        .first()
+
+    /**
+     * Records progress from a caller that is shutting down.
+     *
+     * `onCleared` runs after the view model's own scope is cancelled, so a coroutine
+     * launched there would be cancelled before it reached the disk. This uses a
+     * store-level scope instead, which lives as long as the process.
+     */
+    fun recordInBackground(galleryId: Long, page: Int, pageCount: Int) {
+        scope.launch { record(galleryId, page, pageCount) }
+    }
+
+    /**
+     * Drops the oldest entries once the cap is exceeded.
+     *
+     * Runs inside the write's own transaction, so the map cannot change between the
+     * count and the removal.
+     */
+    private fun evictOldest(prefs: MutablePreferences) {
+        val entries = prefs.toProgressMap()
+        if (entries.size <= MAX_TRACKED_GALLERIES) return
+
+        val excess = entries.size - MAX_TRACKED_GALLERIES
+        entries.entries
+            .sortedBy { it.value.updatedAt }
+            .take(excess)
+            .forEach { (id, _) -> prefs.remove(prefKey(id)) }
+    }
+
+    private fun Preferences.toProgressMap(): Map<Long, ReadingProgress> =
+        asMap()
+            .mapNotNull { (key, value) ->
+                val id = key.name.substringAfterOrNull(KEY_PREFIX)?.toLongOrNull()
+                    ?: return@mapNotNull null
+                val encoded = value as? String ?: return@mapNotNull null
+                val progress = decode(encoded) ?: return@mapNotNull null
+                id to progress
+            }
+            .toMap()
+
+    private fun prefKey(galleryId: Long) = stringPreferencesKey("$KEY_PREFIX$galleryId")
+
+    /**
+     * `page|pageCount|updatedAt`, stored as one string.
+     *
+     * Three keys per gallery would triple the entry count and make eviction a
+     * three-way operation; one string keeps each gallery atomic.
+     */
+    private fun encode(page: Int, pageCount: Int, updatedAt: Long): String =
+        "$page|$pageCount|$updatedAt"
+
+    private fun decode(value: String): ReadingProgress? {
+        val parts = value.split(SEPARATOR)
+        if (parts.size != 3) return null
+        return ReadingProgress(
+            page = parts[0].toIntOrNull() ?: return null,
+            pageCount = parts[1].toIntOrNull() ?: return null,
+            updatedAt = parts[2].toLongOrNull() ?: return null,
+        )
+    }
+
+    private companion object {
+        const val KEY_PREFIX = "progress_"
+        const val SEPARATOR = "|"
+
+        /**
+         * How many galleries keep a remembered position.
+         *
+         * Enough that a heavy reader never loses a recent one, small enough that
+         * the file stays a few kilobytes.
+         */
+        const val MAX_TRACKED_GALLERIES = 100
+    }
+}
+
+/** Null when [this] does not start with [prefix]; otherwise the remainder. */
+private fun String.substringAfterOrNull(prefix: String): String? =
+    if (startsWith(prefix)) removePrefix(prefix) else null

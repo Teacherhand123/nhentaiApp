@@ -6,13 +6,17 @@ import com.example.nhentai.domain.model.Gallery
 /**
  * State of the home screen.
  *
+ * Home is the latest feed, full stop. The Latest/Popular switch that used to sit
+ * in the top pill is gone -- the pill is now the entry point to search, which is
+ * what someone reaching for the top of the screen actually wants. Popular is
+ * still reachable as a sort option inside search.
+ *
  * The feed is paginated explicitly rather than infinite: the API is offset-paged
- * (66万 galleries / 6645 pages), so scrolling forever shifts the window between
- * requests and produces duplicates. Paging one page at a time keeps every request
- * addressable and every page stable.
+ * over hundreds of thousands of galleries, so scrolling forever shifts the window
+ * between requests and produces duplicates. Paging one page at a time keeps every
+ * request addressable and every page stable.
  */
 data class HomeUiState(
-    val selectedTab: HomeTab = HomeTab.LATEST,
     val currentPage: Int = 1,
     val totalPages: Int = 1,
     val galleries: List<Gallery> = emptyList(),
@@ -34,12 +38,6 @@ data class HomeUiState(
     /** Human-readable page indicator, e.g. "12 / 6645". */
     val pageLabel: String
         get() = "$currentPage / $totalPages"
-}
-
-/** Tabs on the home screen. */
-enum class HomeTab(val label: String) {
-    LATEST("Latest"),
-    POPULAR("Popular"),
 }
 
 /** One-shot effects, kept out of the state object. */

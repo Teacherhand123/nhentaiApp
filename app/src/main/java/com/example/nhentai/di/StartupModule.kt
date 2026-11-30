@@ -1,8 +1,14 @@
 package com.example.nhentai.di
 
+import android.content.Context
+import android.util.Log
+import androidx.work.WorkManager
 import com.example.nhentai.data.repository.AuthRepositoryImpl
+import com.example.nhentai.data.storage.QuotaCheck
+import com.example.nhentai.data.storage.StorageQuota
 import com.example.nhentai.domain.repository.AccountRepository
 import com.example.nhentai.domain.repository.AuthRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,9 +26,11 @@ import javax.inject.Singleton
  */
 @Singleton
 class AppStartup @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val accountRepository: AccountRepository,
     private val authRepository: AuthRepository,
     private val authRepositoryImpl: AuthRepositoryImpl,
+    private val storageQuota: StorageQuota,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -45,5 +53,52 @@ class AppStartup @Inject constructor(
                 accountRepository.refresh()
             }
         }
+
+        // Enforce the storage limit once per launch.
+        //
+        // Doing it here rather than when a download starts means the app never sits
+        // over its budget for long: the cache grows on its own as pages are browsed,
+        // and a user who is not downloading anything would otherwise never have it
+        // trimmed. The action taken is the quiet one -- drop the cache -- and only
+        // that; downloads belong to the user, not to a cleanup pass.
+        scope.launch {
+            runCatching {
+                when (val result = storageQuota.check()) {
+                    is QuotaCheck.FreedCache -> Log.i(
+                        TAG,
+                        "cleared image cache to stay under ${result.limit.label}",
+                    )
+
+                    is QuotaCheck.Exceeded -> Log.w(
+                        TAG,
+                        "over ${result.limit.label} even after clearing the cache; " +
+                            "new downloads will be refused",
+                    )
+
+                    is QuotaCheck.Allowed -> Unit
+                }
+            }
+        }
+
+        // A download leaves a work record behind in every terminal state: a
+        // finished one, a failed one, a cancelled one. None of them is ever looked
+        // at again -- the downloads screen reads the filesystem, and resume works
+        // from the page files -- so they exist only to accumulate.
+        //
+        // `pruneWork()` is the only supported way to remove them. Its threshold is
+        // WorkManager's own ninety days and cannot be lowered, but it is called on
+        // every start, which means the database is trimmed at least as often as the
+        // app is opened rather than never.
+        //
+        // Deliberately not awaited: nothing depends on the result, and it runs off
+        // the main thread on WorkManager's own executor.
+        scope.launch {
+            runCatching { WorkManager.getInstance(context).pruneWork() }
+        }
+    }
+
+    private companion object {
+        const val TAG = "AppStartup"
     }
 }
+

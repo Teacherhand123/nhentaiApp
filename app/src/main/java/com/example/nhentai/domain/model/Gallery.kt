@@ -48,6 +48,13 @@ data class Gallery(
 /** Domain model for a fully loaded gallery detail. */
 data class GalleryDetail(
     val id: Long,
+    /**
+     * CDN path segment for this gallery's images.
+     *
+     * Kept because a download outlives the session that started it: reconstructing
+     * an image URL later needs this, and only the API response carries it.
+     */
+    val mediaId: String = "",
     val title: String,
     val japaneseTitle: String?,
     val prettyTitle: String,

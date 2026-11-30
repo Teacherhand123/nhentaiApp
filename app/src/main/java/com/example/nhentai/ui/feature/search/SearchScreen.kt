@@ -51,6 +51,7 @@ import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.ui.component.PageBar
+import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
@@ -149,6 +150,7 @@ fun SearchRoute(
         onPrevious = viewModel::goToPreviousPage,
         onNext = viewModel::goToNextPage,
         onLast = viewModel::goToLastPage,
+        onGoToPage = viewModel::goToPage,
         onRetry = viewModel::retry,
         onGalleryClick = onGalleryClick,
         gridState = gridState,
@@ -168,6 +170,7 @@ private fun SearchContent(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onLast: () -> Unit,
+    onGoToPage: (Int) -> Unit,
     onRetry: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
     gridState: LazyGridState,
@@ -184,7 +187,7 @@ private fun SearchContent(
 
     // Measured, not assumed -- the same lesson Home's pill taught.
     var headerHeight by remember { mutableStateOf(0.dp) }
-    var pagerHeight by remember { mutableStateOf(68.dp) }
+    var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
 
     // The strip the header sits below. Reserved inside the grid, never applied to
     // an ancestor, so it does not affect the scroll container's measurement.
@@ -280,12 +283,10 @@ private fun SearchContent(
                 onPrevious = onPrevious,
                 onNext = onNext,
                 onLast = onLast,
+                onGoToPage = onGoToPage,
                 onHeightChanged = { pagerHeight = it },
                 modifier = Modifier.align(Alignment.BottomCenter),
-                // Home's margin. With the chrome hidden this puts the bar exactly
-                // where Home puts it, which is the position that matters: that is
-                // when the user has scrolled down and wants the control.
-                bottomMargin = 12.dp,
+
             )
         }
     }

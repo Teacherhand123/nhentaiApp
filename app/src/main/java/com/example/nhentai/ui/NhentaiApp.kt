@@ -41,6 +41,7 @@ import com.example.nhentai.ui.common.PlaceholderScreen
 import com.example.nhentai.ui.common.StatusBarScrim
 import com.example.nhentai.domain.search.toSearchQuery
 import com.example.nhentai.ui.feature.detail.DetailRoute
+import com.example.nhentai.ui.feature.downloads.DownloadsRoute
 import com.example.nhentai.ui.feature.favorites.FavoritesRoute
 import com.example.nhentai.ui.feature.search.SearchRoute
 import com.example.nhentai.ui.feature.settings.SettingsApiKeysRoute
@@ -109,7 +110,17 @@ fun NhentaiApp(
                     BottomBar(
                         currentDestination = currentDestination,
                         visibility = chrome.fraction,
-                        onSelect = navController::navigateToTopLevel,
+                        onSelect = { target ->
+                            // Switching tabs is the one moment the chrome should be
+                            // put back to its resting state.
+                            //
+                            // Doing it in the screens instead meant it also ran when
+                            // returning from a gallery -- they re-enter the composition
+                            // on the way back, and the bar would slide up while the
+                            // list stayed exactly where the user left it.
+                            chrome.reset()
+                            navController.navigateToTopLevel(target)
+                        },
                     )
                 }
             },
@@ -129,29 +140,37 @@ fun NhentaiApp(
                         sharedTransition.begin(galleryId, bounds)
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
                     },
+                    // The pill at the top of Home is an entry point, not an editor:
+                    // tapping it pushes the search screen, where typing and results
+                    // live together.
+                    onSearchClick = {
+                        navController.navigate(Destination.SearchQuery.createRoute(""))
+                    },
                     chrome = chrome,
                 )
             }
 
-            topLevelDestination(Destination.Search.route) {
-                SearchRoute(
+            topLevelDestination(Destination.Downloads.route) {
+                DownloadsRoute(
+                    // Opening a downloaded gallery goes to detail, not straight
+                    // into the reader: the cover grows out of the tapped card, and
+                    // there is somewhere to land if the user meant to inspect it
+                    // first.
                     onGalleryClick = { galleryId, bounds ->
                         sharedTransition.begin(galleryId, bounds)
-                        navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
+                        navController.navigate(
+                            Destination.GalleryDetail.createRoute(galleryId, offline = true),
+                        )
                     },
-                    // The same instance the bottom bar reads, so scrolling search
-                    // moves the bar as well as the header. A private instance would
-                    // animate the header while leaving the bar in place.
                     chrome = chrome,
                 )
             }
 
-            // Search opened from a tag, with the query already filled in.
+            // Search results, from the pill on Home or from a tag on a gallery.
             //
-            // A pushed destination rather than a jump to the Search tab so back
-            // returns to the gallery the tag was tapped on. It has its own
-            // ChromeVisibility because the bottom bar is not shown here -- this is
-            // a screen above the tabs, like detail.
+            // A pushed destination rather than a tab so back returns to whatever
+            // started the search. It has its own ChromeVisibility because the bottom
+            // bar is not shown here -- this is a screen above the tabs, like detail.
             composable(
                 route = Destination.SearchQuery.route,
                 arguments = listOf(
@@ -192,6 +211,13 @@ fun NhentaiApp(
                     onRegisterClick = { navController.navigate(Destination.SettingsRegister.route) },
                     onSessionsClick = { navController.navigate(Destination.SettingsSessions.route) },
                     onApiKeysClick = { navController.navigate(Destination.SettingsApiKeys.route) },
+                    // Switches tab rather than pushing a screen: management already
+                    // exists there, and a second copy would be a second thing to
+                    // keep in step.
+                    onManageDownloads = {
+                        navController.navigateToTopLevel(TopLevelDestination.DOWNLOADS)
+                    },
+                    chrome = chrome,
                 )
             }
 
@@ -251,6 +277,12 @@ fun NhentaiApp(
                     navArgument(Destination.GalleryDetail.ARG_GALLERY_ID) {
                         type = NavType.LongType
                     },
+                    navArgument(Destination.GalleryDetail.ARG_OFFLINE) {
+                        type = NavType.BoolType
+                        // False for the routes that arrive from browsing, which
+                        // never pass it.
+                        defaultValue = false
+                    },
                 ),
                 enterTransition = { detailEnter() },
                 exitTransition = { detailExit() },
@@ -259,8 +291,10 @@ fun NhentaiApp(
             ) {
                 DetailRoute(
                     onBack = { navController.popBackStack() },
-                    onReaderClick = { galleryId, page ->
-                        navController.navigate(Destination.Reader.createRoute(galleryId, page))
+                    onReaderClick = { galleryId, page, offline ->
+                        navController.navigate(
+                            Destination.Reader.createRoute(galleryId, page, offline),
+                        )
                     },
                     onGalleryClick = { galleryId ->
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
@@ -284,6 +318,10 @@ fun NhentaiApp(
                     navArgument(Destination.Reader.ARG_PAGE) {
                         type = NavType.IntType
                         defaultValue = 1
+                    },
+                    navArgument(Destination.Reader.ARG_OFFLINE) {
+                        type = NavType.BoolType
+                        defaultValue = false
                     },
                 ),
                 enterTransition = { detailEnter() },

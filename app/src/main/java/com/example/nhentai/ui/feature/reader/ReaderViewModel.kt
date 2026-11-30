@@ -3,9 +3,13 @@ package com.example.nhentai.ui.feature.reader
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.nhentai.data.local.download.DownloadMetaStore
+import com.example.nhentai.data.local.download.DownloadPaths
+import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.repository.GalleryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,24 +18,59 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
  * Reader screen: full-screen, page-by-page image viewing.
  *
  * Holds only page *metadata*. The bitmaps are decoded and cached by Coil, whose
- * memory cache is bounded, so the number of pages does not drive memory use —
+ * memory cache is bounded, so the number of pages does not drive memory use --
  * only the number of pages visible at once does.
+ *
+ * # Downloaded galleries
+ *
+ * Each page is resolved to a downloaded file when one exists and to its URL
+ * otherwise, so the same screen serves a gallery that was saved for offline
+ * reading and one that is being streamed. The lookup happens once per page when
+ * the list is built, rather than per draw: a long gallery would otherwise touch
+ * the filesystem on every scroll frame.
  */
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
+    private val downloadPaths: DownloadPaths,
+    private val downloadMetaStore: DownloadMetaStore,
+    private val readingProgress: ReadingProgressStore,
     val preferences: com.example.nhentai.data.preferences.ReaderPreferences,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private val galleryId: Long = savedStateHandle.get<Long>(ARG_GALLERY_ID) ?: 0L
-    private val startPage: Int = (savedStateHandle.get<Int>(ARG_PAGE) ?: 1).coerceAtLeast(1)
+
+    /**
+     * An explicit page to open, or null when the caller did not choose one.
+     *
+     * Null matters: a caller passing 1 means "open the first page", which is not
+     * the same as "open wherever I left off". Distinguishing the two lets the
+     * remembered position apply to an ordinary open without overriding a specific
+     * request -- tapping page 12 in the preview strip must still go to page 12.
+     */
+    private val requestedPage: Int? = savedStateHandle.get<Int>(ARG_PAGE)?.takeIf { it > 0 }
+
+    /**
+     * Which source to read from, decided by where the reader was opened.
+     *
+     * Opened from the downloads screen, the saved pages are the whole point and
+     * the network is never touched. Opened from anywhere else, the gallery is being
+     * streamed and the disk is irrelevant -- a gallery downloaded weeks ago should
+     * not change what browsing it normally looks like.
+     *
+     * Deciding by entry point rather than by "is it on disk" keeps both paths
+     * predictable: the same gallery does not silently switch sources because a
+     * download happened to finish.
+     */
+    private val isOffline: Boolean = savedStateHandle.get<Boolean>(ARG_OFFLINE) ?: false
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
@@ -47,33 +86,120 @@ class ReaderViewModel @Inject constructor(
         _uiState.update { it.copy(isLoading = true, error = null) }
 
         viewModelScope.launch {
-            galleryRepository.getGalleryDetail(galleryId).fold(
-                onSuccess = { detail ->
-                    val pages = detail.pages
-                    // Clamp: the caller may ask for a page beyond the end if the
-                    // gallery changed since the detail screen was rendered.
-                    val index = (startPage - 1).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+            if (isOffline) {
+                // Opened from the downloads screen: the files are the source, full
+                // stop. No request is made, so this works with the radio off and
+                // does not spend traffic re-fetching what is already here.
+                val onDisk = withContext(Dispatchers.IO) {
+                    downloadPaths.existingPages(galleryId).filterValues { it.length() > 0 }
+                }
 
+                if (onDisk.isEmpty()) {
+                    // The folder is gone or unreadable -- the download was deleted
+                    // while this gallery was open, most likely. That is a real
+                    // failure, and the only honest thing to show.
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            pages = pages,
-                            currentIndex = index,
-                            galleryTitle = detail.title,
-                            error = null,
+                            error = ApiException.NotFound("This download is gone"),
                         )
                     }
-                },
-                onFailure = { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            error = throwable as? ApiException ?: ApiException.Unknown(throwable),
-                        )
-                    }
-                },
+                } else {
+                    loadFromDisk(onDisk)
+                }
+            } else {
+                // Opened by browsing: stream it. The disk is not consulted at all,
+                // so a gallery that also happens to be saved looks exactly like a
+                // gallery that is not.
+                loadFromNetwork()
+            }
+        }
+    }
+
+    /**
+     * Opens a gallery that is on disk, without contacting the server.
+     *
+     * Page dimensions are the one thing the files cannot supply -- they come from
+     * the API response -- so pages opened this way fall back to the reader's
+     * default aspect ratio until each image decodes. The alternative would be a
+     * request whose only purpose is nicer placeholder heights, on a screen whose
+     * whole point is working without one.
+     */
+    private suspend fun loadFromDisk(onDisk: Map<Int, java.io.File>) {
+        val pages = onDisk.toSortedMap().map { (number, file) ->
+            ReaderPage(
+                number = number,
+                source = file,
+                // Zero means "not known"; the composable uses its default ratio.
+                width = 0,
+                height = 0,
             )
         }
+
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                pages = pages,
+                currentIndex = resolveStartIndex(pages.size),
+                galleryTitle = downloadTitle(),
+                error = null,
+            )
+        }
+    }
+
+    /**
+     * Which page to open at.
+     *
+     * An explicit request wins -- tapping page 12 in the preview strip has to open
+     * page 12. Otherwise the remembered position is used, so returning to a gallery
+     * continues where it was left. Falling back to the first page covers a gallery
+     * that has never been opened.
+     */
+    private suspend fun resolveStartIndex(pageCount: Int): Int {
+        val page = requestedPage
+            ?: readingProgress.progressFor(galleryId)?.page
+            ?: 1
+        return (page - 1).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+    }
+
+    /**
+     * Opens a gallery from the API, for a reader opened by browsing.
+     *
+     * The saved folder is not consulted: this path exists for galleries that were
+     * never downloaded, and mixing the two would mean the same gallery behaved
+     * differently depending on whether a download had finished.
+     */
+    private suspend fun loadFromNetwork() {
+        galleryRepository.getGalleryDetail(galleryId).fold(
+            onSuccess = { detail ->
+                val pages = detail.pages.map { page ->
+                    ReaderPage(
+                        number = page.number,
+                        source = page.imageUrl,
+                        width = page.width,
+                        height = page.height,
+                    )
+                }
+
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        pages = pages,
+                        currentIndex = resolveStartIndex(pages.size),
+                        galleryTitle = detail.title,
+                        error = null,
+                    )
+                }
+            },
+            onFailure = { throwable ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        error = throwable as? ApiException ?: ApiException.Unknown(throwable),
+                    )
+                }
+            },
+        )
     }
 
     /** Called by the pager as the user settles on a new page. */
@@ -92,8 +218,39 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch { _effects.send(ReaderEffect.ShowMessage(message)) }
     }
 
+    /**
+     * Saves where the reader stopped, once the screen is going away.
+     *
+     * Written here rather than on every page change: scrolling a long gallery
+     * would otherwise mean a disk write every few hundred milliseconds, for a value
+     * that is only read the next time the gallery is opened.
+     *
+     * The write is handed to the store's own scope because `onCleared` runs after
+     * `viewModelScope` is cancelled -- launching there would drop it.
+     */
+    override fun onCleared() {
+        super.onCleared()
+
+        val state = _uiState.value
+        if (state.pages.isEmpty()) return
+
+        readingProgress.recordInBackground(
+            galleryId = galleryId,
+            page = state.currentIndex + 1,
+            pageCount = state.pages.size,
+        )
+    }
+
+    /** Title from the saved metadata, so an offline reader still has a heading. */
+    private suspend fun downloadTitle(): String =
+        runCatching { downloadMetaStore.read(galleryId)?.title?.pretty }.getOrNull()
+            ?: "Gallery $galleryId"
+
     companion object {
         const val ARG_GALLERY_ID = "gallery_id"
         const val ARG_PAGE = "page"
+
+        /** True when the reader was opened from the downloads screen. */
+        const val ARG_OFFLINE = "offline"
     }
 }

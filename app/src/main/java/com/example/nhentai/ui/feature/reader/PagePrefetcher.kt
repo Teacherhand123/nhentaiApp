@@ -12,7 +12,6 @@ import coil3.request.Disposable
 import coil3.request.ImageRequest
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
-import com.example.nhentai.domain.model.GalleryPage
 import com.example.nhentai.util.isOnWifi
 import kotlinx.coroutines.delay
 
@@ -40,7 +39,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun PagePrefetcher(
-    pages: List<GalleryPage>,
+    pages: List<ReaderPage>,
     currentIndex: Int,
     preferences: ReaderPreferences,
 ) {
@@ -88,9 +87,14 @@ fun PagePrefetcher(
             range.forEach { index ->
                 val page = pages.getOrNull(index) ?: return@forEach
 
+                // A downloaded page needs no warming: reading it from disk is
+                // already faster than any network fetch, and enqueueing it would
+                // only fill the cache with a copy of a file that is right there.
+                if (page.isLocal) return@forEach
+
                 inFlight += imageLoader.enqueue(
                     ImageRequest.Builder(context)
-                        .data(page.imageUrl)
+                        .data(page.source)
                         // Write through to disk, keep nothing in memory.
                         .memoryCachePolicy(CachePolicy.DISABLED)
                         .build(),

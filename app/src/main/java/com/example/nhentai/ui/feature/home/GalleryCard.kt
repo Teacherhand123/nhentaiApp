@@ -1,12 +1,15 @@
 package com.example.nhentai.ui.feature.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,13 +67,46 @@ fun GalleryCard(
     onClick: (bounds: Rect) -> Unit,
     modifier: Modifier = Modifier,
     showThumbnail: Boolean = true,
+    /**
+     * A local file to draw instead of [Gallery.thumbnailUrl].
+     *
+     * Used by the downloads screen, where the first saved page stands in for the
+     * cover: that image is guaranteed to be present offline, which a URL never is.
+     * When null the card behaves exactly as before and loads the network
+     * thumbnail.
+     */
+    coverFile: java.io.File? = null,
+    /**
+     * Extra pills drawn in the bottom-right corner, *before* the page count.
+     *
+     * A slot rather than a parameter because the downloads screen wants to show
+     * a size that this card knows nothing about. Sitting in the same row as the
+     * page count keeps the two from overlapping, which positioning them
+     * independently in the caller's own Box cannot guarantee -- the width of the
+     * page pill is not visible from outside.
+     */
+    trailingBadges: @Composable RowScope.() -> Unit = {},
+    /**
+     * Long press, used by the downloads screen to offer deletion.
+     *
+     * Null everywhere else, in which case the card does not react to a long press
+     * at all -- browsing screens have no destructive action to hide there.
+     */
+    onLongClick: (() -> Unit)? = null,
 ) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
+
+    val interaction = remember { MutableInteractionSource() }
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick(bounds) },
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = { onClick(bounds) },
+                onLongClick = onLongClick,
+            ),
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -106,8 +142,11 @@ fun GalleryCard(
                 // needs — the source images are 250x354, so asking for anything
                 // larger only wastes memory on pixels that do not exist.
                 AsyncImage(
+                    // The local page wins whenever it exists. Coil decodes a File
+                    // directly, so this costs no more than the URL path and works
+                    // with the radio off.
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(gallery.thumbnailUrl)
+                        .data(coverFile ?: gallery.thumbnailUrl)
                         .size(MAX_THUMBNAIL_PX)
                         .crossfade(true)
                         .build(),
@@ -117,12 +156,17 @@ fun GalleryCard(
                 )
             }
 
-            PageCountBadge(
-                pageCount = gallery.pageCount,
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(6.dp),
-            )
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                trailingBadges()
+
+                PageCountBadge(pageCount = gallery.pageCount)
+            }
         }
 
         Row(
@@ -156,7 +200,21 @@ private fun PageCountBadge(
     modifier: Modifier = Modifier,
 ) {
     if (pageCount <= 0) return
+    CardOverlayPill(text = pageCount.toString(), modifier = modifier)
+}
 
+/**
+ * A small pill drawn over a cover.
+ *
+ * Public so screens that layer their own information onto a [GalleryCard] -- the
+ * downloads grid, which reports how much space a gallery takes -- can match the
+ * page count badge beside it instead of approximating it.
+ */
+@Composable
+fun CardOverlayPill(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
@@ -164,7 +222,7 @@ private fun PageCountBadge(
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(
-            text = pageCount.toString(),
+            text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
             color = BadgeTextColor,

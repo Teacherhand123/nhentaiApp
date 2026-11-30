@@ -6,8 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.ui.NhentaiApp
 import com.example.nhentai.ui.theme.NhentaiTheme
+import com.example.nhentai.ui.theme.ThemeViewModel
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -50,7 +54,13 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         setContent {
-            NhentaiTheme {
+            // The theme sits above the navigation graph, not inside a screen: an
+            // accent change has to apply to every screen at once, including the
+            // one currently on top.
+            val themeViewModel: ThemeViewModel = hiltViewModel()
+            val themeSettings by themeViewModel.settings.collectAsStateWithLifecycle()
+
+            NhentaiTheme(settings = themeSettings) {
                 NhentaiApp()
             }
         }

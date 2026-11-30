@@ -54,6 +54,7 @@ fun GalleryListItemDto.toDomain(images: ImageUrlBuilder): Gallery = Gallery(
 
 fun GalleryDetailDto.toDomain(images: ImageUrlBuilder): GalleryDetail = GalleryDetail(
     id = id,
+    mediaId = mediaId,
     title = title.english.ifBlank { title.pretty },
     japaneseTitle = title.japanese,
     prettyTitle = title.pretty,

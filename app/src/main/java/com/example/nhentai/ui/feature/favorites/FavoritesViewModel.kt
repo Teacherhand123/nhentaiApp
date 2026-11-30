@@ -136,6 +136,9 @@ class FavoritesViewModel @Inject constructor(
     fun goToFirstPage() = loadPage(1)
     fun goToLastPage() = loadPage(_uiState.value.totalPages)
 
+    /** Jumps to a page the user typed. Already range-checked by the caller. */
+    fun goToPage(page: Int) = loadPage(page)
+
     fun retry() {
         loadPage(_uiState.value.currentPage)
     }

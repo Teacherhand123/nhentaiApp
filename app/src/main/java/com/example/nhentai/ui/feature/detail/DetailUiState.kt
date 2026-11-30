@@ -25,6 +25,32 @@ data class DetailUiState(
     val isFavoriteUpdating: Boolean = false,
     /** Whether the current credential can perform write actions. */
     val isSignedIn: Boolean = false,
+    /**
+     * True once every page of this gallery is on disk.
+     *
+     * Drives the download button's icon. Read from the filesystem rather than a
+     * database, so it stays right if the folder was deleted behind the app's back.
+     */
+    val isDownloaded: Boolean = false,
+    /** True while the download is being queued, so the button can show progress. */
+    val isDownloadStarting: Boolean = false,
+    /**
+     * True when this screen was opened from the downloads tab.
+     *
+     * Travels with the reader entry point: the reader reads the saved pages for
+     * these, and streams from the CDN for every other entry point.
+     */
+    val isOffline: Boolean = false,
+    /**
+     * The page the reader would open at, or null when this gallery was never
+     * opened before.
+     *
+     * Drives the Read button's label: a number to continue from, a check once the
+     * gallery has been finished, and an icon for a first read.
+     */
+    val resumePage: Int? = null,
+    /** True when [resumePage] is the last page, so the button can say "done". */
+    val isFinished: Boolean = false,
 ) {
     val isFavorited: Boolean
         get() = detail?.isFavorited == true
@@ -50,5 +76,13 @@ data class DetailUiState(
 /** One-shot events that must not be replayed on recomposition. */
 sealed interface DetailEffect {
     data class ShowMessage(val message: String) : DetailEffect
-    data class OpenReader(val galleryId: Long, val page: Int) : DetailEffect
+    /**
+     * @param offline true when this screen was opened from the downloads tab, so
+     *   the reader reads the saved pages instead of streaming from the CDN.
+     */
+    data class OpenReader(
+        val galleryId: Long,
+        val page: Int,
+        val offline: Boolean,
+    ) : DetailEffect
 }

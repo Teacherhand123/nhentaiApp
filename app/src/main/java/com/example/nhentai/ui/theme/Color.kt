@@ -16,3 +16,19 @@ val PinkOnContainerDark = Color(0xFFFFD9E0)
 
 val NeutralSurfaceLight = Color(0xFFFFFBFF)
 val NeutralSurfaceDark = Color(0xFF1A1113)
+
+/**
+ * Error colours.
+ *
+ * Fixed rather than derived from the accent: an error tinted with the user's
+ * chosen colour would stop reading as an error. These are Material's defaults.
+ */
+val ErrorRed = Color(0xFFB3261E)
+val ErrorRedDark = Color(0xFFF2B8B5)
+
+/**
+ * The colour the app ships with, before the user picks anything.
+ *
+ * Matches [PinkPrimary]'s hue so a fresh install looks the way it always has.
+ */
+val DefaultAccent = Color(0xFFED2553)

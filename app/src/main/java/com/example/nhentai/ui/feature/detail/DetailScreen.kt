@@ -22,11 +22,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
@@ -76,7 +81,7 @@ import java.util.Locale
 @Composable
 fun DetailRoute(
     onBack: () -> Unit,
-    onReaderClick: (galleryId: Long, page: Int) -> Unit,
+    onReaderClick: (galleryId: Long, page: Int, offline: Boolean) -> Unit,
     onGalleryClick: (galleryId: Long) -> Unit,
     /** Opens a search for the tapped tag's own namespace and value. */
     onTagClick: (Tag) -> Unit,
@@ -102,9 +107,22 @@ fun DetailRoute(
                 is DetailEffect.ShowMessage ->
                     snackbarHostState.showSnackbar(effect.message)
                 is DetailEffect.OpenReader ->
-                    onReaderClick(effect.galleryId, effect.page)
+                    onReaderClick(effect.galleryId, effect.page, effect.offline)
             }
         }
+    }
+
+    // The remembered page is mirrored into the view model continuously, not read
+    // once on resume.
+    //
+    // The reader writes the new position from its own scope as it is torn down, and
+    // returning here resumes this screen at the same moment. A single read on
+    // resume therefore races that write and usually loses, leaving the button
+    // showing the position from the *previous* visit. Observing the store instead
+    // means whichever order the two happen in, the label ends up correct.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.observeReadingProgress()
+        onPauseOrDispose { }
     }
 
     Scaffold(
@@ -125,11 +143,70 @@ fun DetailRoute(
                     if (uiState.hasPages) {
                         FloatingActionButton(
                             onClick = { viewModel.openReader() },
+                            containerColor = if (uiState.resumePage != null) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                FloatingActionButtonDefaults.containerColor
+                            },
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MenuBook,
-                                contentDescription = "Read",
-                            )
+                            // The label answers "where will this take me": a page
+                            // number to continue from, a check once the last page
+                            // was reached, and the book icon for a first read.
+                            when {
+                                uiState.isFinished -> Icon(
+                                    imageVector = Icons.Filled.TaskAlt,
+                                    contentDescription = "Finished reading",
+                                )
+
+                                uiState.resumePage != null -> Text(
+                                    text = uiState.resumePage.toString(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+
+                                else -> Icon(
+                                    imageVector = Icons.Outlined.MenuBook,
+                                    contentDescription = "Read",
+                                )
+                            }
+                        }
+                    }
+
+                    // Saving for offline reading sits between Read and the heart:
+                    // it is a less frequent action than opening the gallery, and a
+                    // more deliberate one than toggling a favourite.
+                    if (uiState.hasPages) {
+                        FloatingActionButton(
+                            onClick = viewModel::download,
+                            // Once every page is on disk there is nothing left to
+                            // do, and a button that keeps looking actionable would
+                            // just invite repeat taps.
+                            containerColor = if (uiState.isDownloaded) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                FloatingActionButtonDefaults.containerColor
+                            },
+                        ) {
+                            when {
+                                uiState.isDownloadStarting -> CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current,
+                                )
+
+                                else -> Icon(
+                                    imageVector = if (uiState.isDownloaded) {
+                                        Icons.Filled.DownloadDone
+                                    } else {
+                                        Icons.Outlined.Download
+                                    },
+                                    contentDescription = if (uiState.isDownloaded) {
+                                        "Downloaded"
+                                    } else {
+                                        "Download for offline reading"
+                                    },
+                                )
+                            }
                         }
                     }
 
@@ -209,7 +286,7 @@ private fun DetailContent(
     onToggleJapaneseTitle: () -> Unit,
     onTagClick: (Tag) -> Unit,
     onGalleryClick: (Long) -> Unit,
-    onPageClick: (galleryId: Long, page: Int) -> Unit,
+    onPageClick: (galleryId: Long, page: Int, offline: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val detail = state.detail ?: return
@@ -240,7 +317,7 @@ private fun DetailContent(
         if (detail.pages.isNotEmpty()) {
             PreviewSection(
                 pages = detail.pages,
-                onPageClick = { page -> onPageClick(detail.id, page.number) },
+                onPageClick = { page -> onPageClick(detail.id, page.number, state.isOffline) },
             )
         }
 

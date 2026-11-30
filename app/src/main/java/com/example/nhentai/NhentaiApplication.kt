@@ -1,6 +1,8 @@
 package com.example.nhentai
 
 import android.app.Application
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -21,13 +23,32 @@ import javax.inject.Inject
  * image traffic, and carries the mandatory `User-Agent` header for free.
  */
 @HiltAndroidApp
-class NhentaiApplication : Application(), SingletonImageLoader.Factory {
+class NhentaiApplication :
+    Application(),
+    SingletonImageLoader.Factory,
+    Configuration.Provider {
 
     @Inject
     lateinit var okHttpClient: OkHttpClient
 
     @Inject
     lateinit var appStartup: AppStartup
+
+    /**
+     * Builds the download workers with Hilt.
+     *
+     * `@HiltWorker` constructor injection only works if WorkManager is told to ask
+     * Hilt for the instances; without this the workers are instantiated reflectively
+     * and their injected dependencies are null at runtime.
+     */
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .setMinimumLoggingLevel(if (BuildConfig.DEBUG) android.util.Log.DEBUG else android.util.Log.WARN)
+            .build()
 
     override fun onCreate() {
         super.onCreate()

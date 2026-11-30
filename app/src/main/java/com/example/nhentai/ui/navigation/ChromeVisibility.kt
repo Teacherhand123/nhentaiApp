@@ -157,6 +157,19 @@ class ChromeVisibility {
         animateTo(1f)
     }
 
+    /**
+     * Puts the chrome fully on screen with no animation.
+     *
+     * For a screen that has just been navigated to: it inherits whatever the
+     * previous screen left behind, and animating from that inherited value would
+     * show a transition the user did not cause.
+     */
+    fun reset() {
+        accumulated = 0f
+        animation?.cancel()
+        fraction = 1f
+    }
+
     private companion object {
         /**
          * Scroll distance, in pixels, that fully hides or reveals the chrome.

@@ -60,12 +60,6 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun selectTab(tab: HomeTab) {
-        if (_uiState.value.selectedTab == tab) return
-        _uiState.update { it.copy(selectedTab = tab) }
-        loadPage(page = 1)
-    }
-
     /** Loads [page], cancelling any request already in flight. */
     fun loadPage(page: Int) {
         val target = page.coerceIn(1, _uiState.value.totalPages.coerceAtLeast(1))
@@ -87,14 +81,10 @@ class HomeViewModel @Inject constructor(
         }
 
         pageJob = viewModelScope.launch {
-            val result = when (state.selectedTab) {
-                HomeTab.LATEST -> galleryRepository.getLatestGalleries(
-                    page = target,
-                    perPage = PAGE_SIZE,
-                )
-
-                HomeTab.POPULAR -> loadPopularAsPage(target)
-            }
+            val result = galleryRepository.getLatestGalleries(
+                page = target,
+                perPage = PAGE_SIZE,
+            )
 
             result.fold(
                 onSuccess = { paged ->
@@ -132,6 +122,9 @@ class HomeViewModel @Inject constructor(
 
     fun goToLastPage() = loadPage(_uiState.value.totalPages)
 
+    /** Jumps to a page the user typed. Already range-checked by the caller. */
+    fun goToPage(page: Int) = loadPage(page)
+
     fun retry() {
         if (_uiState.value.error?.isRetryable == true) {
             loadPage(_uiState.value.currentPage)
@@ -144,20 +137,6 @@ class HomeViewModel @Inject constructor(
         _uiState.update { it.copy(configError = null) }
         loadConfig()
     }
-
-    /**
-     * `/galleries/popular` returns a flat list with no pagination, so it is
-     * presented as a single-page result to keep one paging model in the UI.
-     */
-    private suspend fun loadPopularAsPage(page: Int) =
-        galleryRepository.getPopularGalleries().map { galleries ->
-            com.example.nhentai.domain.model.Paged(
-                items = galleries,
-                page = 1,
-                totalPages = 1,
-                total = galleries.size,
-            )
-        }
 
     private fun ApiException.userMessage(): String = when (this) {
         is ApiException.RateLimited -> "Rate limited. Try again shortly."

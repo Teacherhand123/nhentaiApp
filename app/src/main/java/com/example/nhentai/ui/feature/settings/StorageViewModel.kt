@@ -1,0 +1,184 @@
+package com.example.nhentai.ui.feature.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import coil3.SingletonImageLoader
+import com.example.nhentai.data.preferences.ReadingProgressStore
+import com.example.nhentai.data.preferences.StorageLimit
+import com.example.nhentai.data.preferences.StoragePreferences
+import com.example.nhentai.data.storage.StorageQuota
+import com.example.nhentai.domain.repository.DownloadRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+
+/** Everything the storage section of Settings shows. */
+data class StorageUiState(
+    /** Bytes occupied by downloaded galleries. */
+    val downloadsBytes: Long = 0,
+    /** How many galleries are on disk. */
+    val downloadCount: Int = 0,
+    /** Bytes occupied by Coil's image cache. */
+    val imageCacheBytes: Long = 0,
+    /** How many galleries have a remembered reading position. */
+    val trackedProgressCount: Int = 0,
+    /** The cap the user has chosen, or [StorageLimit.Unlimited]. */
+    val limit: StorageLimit = StorageLimit.Default,
+    /** True while a measurement or a clear is running. */
+    val isBusy: Boolean = false,
+) {
+    val hasDownloads: Boolean get() = downloadCount > 0
+    val hasImageCache: Boolean get() = imageCacheBytes > 0
+    val hasProgress: Boolean get() = trackedProgressCount > 0
+
+    /** True when the chosen limit has been reached, so new downloads will be refused. */
+    val isOverLimit: Boolean
+        get() = !limit.isUnlimited && (downloadsBytes + imageCacheBytes) > limit.bytes
+}
+
+/**
+ * Backs the storage section of Settings.
+ *
+ * Kept separate from [com.example.nhentai.ui.feature.settings.account.AccountViewModel]
+ * because the two have nothing in common: one is about a remote identity, the other
+ * about bytes on this device, and merging them would mean every account refresh
+ * touched the storage numbers as well.
+ */
+@HiltViewModel
+class StorageViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val downloadRepository: DownloadRepository,
+    private val readingProgress: ReadingProgressStore,
+    private val storagePreferences: StoragePreferences,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(StorageUiState())
+    val uiState: StateFlow<StorageUiState> = _uiState.asStateFlow()
+
+    private val _effects = Channel<StorageEffect>(Channel.BUFFERED)
+    val effects: Flow<StorageEffect> = _effects.receiveAsFlow()
+
+    init {
+        measure()
+    }
+
+    /**
+     * Re-reads every size.
+     *
+     * The download total walks the folder tree, so it runs on IO; Coil reports its
+     * cache size from the journal directly, which is a single read.
+     */
+    fun measure() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+
+            val downloads = withContext(Dispatchers.IO) {
+                downloadRepository.totalBytes()
+            }
+            val downloadCount = withContext(Dispatchers.IO) {
+                downloadRepository.downloadedGalleriesCount()
+            }
+            val progressCount = withContext(Dispatchers.IO) {
+                readingProgress.trackedCount()
+            }
+            val imageBytes = withContext(Dispatchers.IO) {
+                SingletonImageLoader.get(context).diskCache?.size ?: 0L
+            }
+            val limit = storagePreferences.currentLimit()
+
+            _uiState.update {
+                it.copy(
+                    downloadsBytes = downloads,
+                    downloadCount = downloadCount,
+                    imageCacheBytes = imageBytes,
+                    trackedProgressCount = progressCount,
+                    limit = limit,
+                    isBusy = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Changes the cap.
+     *
+     * Lowering it below the current usage does not delete anything by itself: the
+     * next launch clears the cache, and a download request is refused until the
+     * total fits. Deleting a user's downloads to satisfy a slider they just moved
+     * would be the app acting on a number without asking.
+     */
+    fun setLimit(limit: StorageLimit) {
+        viewModelScope.launch {
+            storagePreferences.setLimit(limit)
+            _uiState.update { it.copy(limit = limit) }
+        }
+    }
+
+    /**
+     * Drops Coil's memory and disk caches.
+     *
+     * Both, always: clearing only the disk leaves the images the user just freed
+     * still resident in memory, so the apparent saving does not show up until the
+     * process dies.
+     */
+    fun clearImageCache() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+
+            withContext(Dispatchers.IO) {
+                val loader = SingletonImageLoader.get(context)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+
+            measure()
+            _effects.send(StorageEffect.ShowMessage("Image cache cleared"))
+        }
+    }
+
+    /**
+     * Forgets every remembered reading position.
+     *
+     * The downloads themselves are untouched: those are files the user chose to
+     * keep, and forgetting a page number is not a reason to delete them.
+     */
+    fun clearReadingProgress() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            readingProgress.clearAll()
+            measure()
+            _effects.send(StorageEffect.ShowMessage("Reading progress cleared"))
+        }
+    }
+
+    fun clearDownloads() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            val result = downloadRepository.deleteAll()
+            measure()
+            _effects.send(
+                StorageEffect.ShowMessage(
+                    result.fold(
+                        onSuccess = { "All downloads deleted" },
+                        onFailure = { it.message ?: "Could not delete downloads" },
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+sealed interface StorageEffect {
+    data class ShowMessage(val message: String) : StorageEffect
+}

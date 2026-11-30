@@ -1,50 +1,55 @@
 package com.example.nhentai.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import com.example.nhentai.data.preferences.ThemeMode
+import com.example.nhentai.data.preferences.ThemeSettings
 
-private val LightColors = lightColorScheme(
-    primary = PinkPrimary,
-    onPrimary = PinkOnPrimary,
-    primaryContainer = PinkContainer,
-    onPrimaryContainer = PinkOnContainer,
-    surface = NeutralSurfaceLight,
-)
-
-private val DarkColors = darkColorScheme(
-    primary = PinkPrimaryDark,
-    onPrimary = PinkOnPrimaryDark,
-    primaryContainer = PinkContainerDark,
-    onPrimaryContainer = PinkOnContainerDark,
-    surface = NeutralSurfaceDark,
-)
-
+/**
+ * The app's theme.
+ *
+ * Every screen is wrapped in this, and its colours come from one accent colour the
+ * user picks. Nothing here reads the store directly -- the caller passes the
+ * settings in, so a preview can render any theme without touching DataStore.
+ */
 @Composable
 fun NhentaiTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    settings: ThemeSettings = ThemeSettings(),
+    darkTheme: Boolean = when (settings.mode) {
+        ThemeMode.System -> isSystemInDarkTheme()
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    },
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColors
-        else -> LightColors
-    }
-
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = colorSchemeFor(
+            accent = settings.accent,
+            dark = darkTheme,
+            neutralSurfaces = settings.neutralSurfaces,
+        ),
         typography = NhentaiTypography,
         content = content,
     )
+}
+
+/**
+ * Builds the scheme for an accent, cached so recomposition does not re-derive it.
+ *
+ * The derivation is a binary search per colour role -- cheap, but not something to
+ * repeat on every one of the many recompositions a scroll produces.
+ */
+@Composable
+fun colorSchemeFor(
+    accent: Color,
+    dark: Boolean,
+    neutralSurfaces: Boolean,
+) = androidx.compose.runtime.remember(accent, dark, neutralSurfaces) {
+    if (dark) {
+        AccentPalette.dark(accent, neutralSurfaces)
+    } else {
+        AccentPalette.light(accent, neutralSurfaces)
+    }
 }

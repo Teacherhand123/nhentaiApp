@@ -1,5 +1,6 @@
 package com.example.nhentai.ui.feature.search
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -50,6 +51,15 @@ fun SearchField(
     tokens: List<SearchToken>,
     modifier: Modifier = Modifier,
     onClear: () -> Unit,
+    /**
+     * Shows the field as an entry point rather than an editor.
+     *
+     * The field on Home is a button in disguise: tapping it opens the search
+     * screen, where the actual typing happens. Letting it take focus and raise the
+     * keyboard would mean typing into a box whose results appear on another screen.
+     */
+    readOnly: Boolean = false,
+    onReadOnlyClick: () -> Unit = {},
 ) {
     val colours = searchTokenColours()
 
@@ -60,7 +70,13 @@ fun SearchField(
     // taller than the space the pill actually reserved and the bottom of the
     // glyphs was clipped. Letting the content decide the height removes the
     // conflict: the pill is a circle around whatever the row ends up being.
-    FloatingPill(modifier = modifier.fillMaxWidth()) {
+    val pillModifier = if (readOnly) {
+        modifier.fillMaxWidth().clickable(onClick = onReadOnlyClick)
+    } else {
+        modifier.fillMaxWidth()
+    }
+
+    FloatingPill(modifier = pillModifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -73,34 +89,55 @@ fun SearchField(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier
-                    .weight(1f)
-                    // Vertical padding only, and modest: it sets the pill's height,
-                    // so it is the one number that decides how round the capsule
-                    // looks.
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                decorationBox = { inner ->
-                    if (value.text.isEmpty()) {
-                        Text(
-                            "Search — try artist:name or pages:>10",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    inner()
-                },
-                visualTransformation = SearchHighlightTransformation(tokens, colours),
-            )
+            if (readOnly) {
+                // Plain text, not a text field.
+                //
+                // A disabled `BasicTextField` still takes focus on some OEMs and
+                // can raise the keyboard over a screen that has no results area.
+                // Rendering the placeholder as a label avoids the whole question.
+                Text(
+                    text = value.text.ifEmpty { "Search — artist:name, pages:>10" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (value.text.isEmpty()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                )
+            } else {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        // Vertical padding only, and modest: it sets the pill's
+                        // height, so it is the one number that decides how round
+                        // the capsule looks.
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    decorationBox = { inner ->
+                        if (value.text.isEmpty()) {
+                            Text(
+                                "Search — try artist:name or pages:>10",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        inner()
+                    },
+                    visualTransformation = SearchHighlightTransformation(tokens, colours),
+                )
+            }
 
-            if (value.text.isNotEmpty()) {
+            if (!readOnly && value.text.isNotEmpty()) {
                 IconButton(onClick = onClear) {
                     Icon(
                         Icons.Filled.Clear,

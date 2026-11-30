@@ -2,25 +2,26 @@ package com.example.nhentai.ui.feature.favorites
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -33,10 +34,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.PageBar
+import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
@@ -52,9 +54,10 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
 /**
  * Favourites: the signed-in account's saved galleries.
  *
- * Structurally the same as Home -- a two-column grid with an explicit page bar --
- * because it is the same kind of screen. What differs is the empty state, which
- * has two forms, and the action available on each card.
+ * Built from the same parts as Home -- two-column grid, explicit paging, a page
+ * bar that rides with the bottom navigation -- because it is the same kind of
+ * screen. The differences are the endpoint it reads, the two empty states, and the
+ * absence of the Latest/Popular switch.
  */
 @Composable
 fun FavoritesRoute(
@@ -66,32 +69,16 @@ fun FavoritesRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    // Survives leaving the composition, so returning from a gallery lands where the
-    // list was left rather than at the top.
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is FavoritesEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
-            }
-        }
-    }
-
-    // Scroll drives the bottom bar, as on Home. No chrome observer is needed for a
-    // header here because this screen does not have one.
-    //
-    // Keyed on the grid state alone, exactly as Home is. Adding `isSignedIn` made the
-    // observer restart whenever that flipped, and a restart drops the running
-    // `snapshotFlow` along with the last-index bookkeeping -- so the deltas it
-    // reported afterwards were wrong and the bar only ever slid part of the way.
+    // Scroll drives the bottom bar, exactly as on Home.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
 
         var lastOffset = gridState.firstVisibleItemScrollOffset
         var lastIndex = gridState.firstVisibleItemIndex
 
-        androidx.compose.runtime.snapshotFlow {
+        snapshotFlow {
             gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
         }.collect { (index, offset) ->
             val delta = if (index != lastIndex) {
@@ -101,6 +88,7 @@ fun FavoritesRoute(
                     ?.height
                     ?.toFloat()
                     ?: gridState.layoutInfo.viewportSize.height.toFloat()
+
                 (index - lastIndex) * rowHeight
             } else {
                 (offset - lastOffset).toFloat()
@@ -111,13 +99,11 @@ fun FavoritesRoute(
         }
     }
 
-    // A page change starts at the top without moving the chrome: a programmatic
-    // jump is still a scroll and would otherwise slide the bar out on every turn.
+    // A new page starts at the top of the grid.
     //
-    // Seeded with the page state starts at rather than a sentinel. A sentinel made
-    // the very first pass differ from it, so entering the screen ran a
-    // `scrollToItem(0)` on an already-top list and held the scroll lock for two
-    // frames doing it -- the first drag after opening the tab was swallowed.
+    // Guarded so returning from a gallery does not undo the restored scroll
+    // position, and seeded with the starting page so opening the screen is a no-op
+    // rather than a reset of a list that is already at the top.
     var resetForPage by rememberSaveable { mutableStateOf(uiState.currentPage) }
 
     LaunchedEffect(uiState.currentPage) {
@@ -128,8 +114,24 @@ fun FavoritesRoute(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is FavoritesEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+            }
+        }
+    }
+
     Scaffold(
         modifier = modifier,
+        // No automatic insets.
+        //
+        // The app's Scaffold already reserves the bottom bar and the system
+        // navigation area in `innerPadding`, and passes that down through the
+        // NavHost's padding. Letting this one apply the window insets again counted
+        // the navigation bar twice, which is what made the bar look taller here
+        // than on Home.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         FavoritesContent(
@@ -142,8 +144,8 @@ fun FavoritesRoute(
             onPrevious = viewModel::goToPreviousPage,
             onNext = viewModel::goToNextPage,
             onLast = viewModel::goToLastPage,
+            onGoToPage = viewModel::goToPage,
             onRetry = viewModel::retry,
-            chromeFraction = chrome.fraction,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
     }
@@ -160,17 +162,25 @@ private fun FavoritesContent(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onLast: () -> Unit,
+    onGoToPage: (Int) -> Unit,
     onRetry: () -> Unit,
-    chromeFraction: Float,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    var pagerHeight by remember { mutableStateOf(68.dp) }
+    var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
+
+    // Status-bar height in dp, read once per composition rather than applied as an
+    // inset modifier: the value is needed as a *number* to combine with the pager's
+    // height, and `windowInsetsPadding` cannot be mixed into a PaddingValues.
+    val statusBarInset = with(density) {
+        androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density).toDp()
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         when {
-            // Signed out is not "no favourites" -- the difference matters, because
-            // one is fixable by signing in and the other is not.
+            // Signed out is not "no favourites" -- one is fixable by signing in, the
+            // other is not, and showing the wrong one either hides a way forward or
+            // is noise.
             !uiState.isSignedIn -> {
                 Box(
                     Modifier.fillMaxSize().statusBarsPadding(),
@@ -183,10 +193,12 @@ private fun FavoritesContent(
                             "are available on every device you sign in on.",
                     )
                 }
-                SignInPrompt(
+                FilledTonalButton(
                     onClick = onSignInClick,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
-                )
+                ) {
+                    Text("Sign in")
+                }
             }
 
             uiState.isLoading -> {
@@ -231,9 +243,12 @@ private fun FavoritesContent(
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
-                        // The status bar is always kept so no card lands under the
-                        // clock; the page bar's slot is its measured height.
-                        top = statusBarsPaddingValue(),
+                        // No pill on this screen, so the status-bar inset is the only
+                        // thing kept at the top.
+                        top = statusBarInset,
+                        // The scaffold already reserves the bottom bar and the system
+                        // navigation area, so only the pager needs extra room -- and
+                        // it is the pager's *measured* footprint, not a constant.
                         bottom = pagerHeight + 12.dp,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -257,16 +272,9 @@ private fun FavoritesContent(
                     onPrevious = onPrevious,
                     onNext = onNext,
                     onLast = onLast,
+                    onGoToPage = onGoToPage,
                     onHeightChanged = { pagerHeight = it },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .graphicsLayer {
-                            // Follows the bottom bar down; nothing underneath to
-                            // catch it, so the travel is bounded.
-                            translationY = (1f - chromeFraction) * with(density) {
-                                PAGER_TRAVEL.toPx()
-                            }
-                        },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
         }
@@ -292,14 +300,14 @@ private fun FavoriteCard(
     Box {
         GalleryCard(gallery = gallery, onClick = onClick)
 
-        androidx.compose.material3.FilledIconButton(
+        FilledIconButton(
             onClick = onToggle,
             enabled = !isUpdating,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(6.dp)
                 .size(32.dp),
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+            colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                 contentColor = MaterialTheme.colorScheme.primary,
             ),
@@ -311,15 +319,15 @@ private fun FavoriteCard(
                 )
 
                 // Filled means saved, outlined means not. The card is still here
-                // because the user may have tapped by mistake and a second tap
-                // puts it back.
-                gallery.isFavorited -> androidx.compose.material3.Icon(
+                // because the user may have tapped by mistake and a second tap puts
+                // it back.
+                gallery.isFavorited -> Icon(
                     Icons.Filled.Favorite,
                     contentDescription = "Remove from favorites",
                     modifier = Modifier.size(18.dp),
                 )
 
-                else -> androidx.compose.material3.Icon(
+                else -> Icon(
                     Icons.Outlined.FavoriteBorder,
                     contentDescription = "Add to favorites",
                     modifier = Modifier.size(18.dp),
@@ -329,27 +337,3 @@ private fun FavoriteCard(
     }
 }
 
-@Composable
-private fun SignInPrompt(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    FilledTonalButton(onClick = onClick, modifier = modifier) {
-        Text("Sign in")
-    }
-}
-
-/** Status bar height as a padding value. */
-@Composable
-private fun statusBarsPaddingValue(): Dp {
-    val density = LocalDensity.current
-    return with(density) {
-        androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density).toDp()
-    }
-}
-
-/**
- * How far the page bar travels as the bottom bar hides.
- *
- * Bounded rather than matching the bar's full height: this bar sits inside the
- * scaffold's content area, which does not grow when the navigation bar goes, so a
- * full-height travel would push it off the bottom edge.
- */
-private val PAGER_TRAVEL = 12.dp

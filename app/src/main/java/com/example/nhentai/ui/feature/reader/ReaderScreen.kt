@@ -328,7 +328,7 @@ private fun ReaderContent(
                     items = state.pages,
                     key = { page -> page.number },
                 ) { page ->
-                    ReaderPage(
+                    ReaderPageContent(
                         page = page,
                         onTap = onToggleImmersive,
                     )
@@ -371,8 +371,8 @@ private fun ReaderContent(
  * scale; it only has to draw one page at its own aspect ratio and report taps.
  */
 @Composable
-private fun ReaderPage(
-    page: GalleryPage,
+private fun ReaderPageContent(
+    page: ReaderPage,
     onTap: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -387,7 +387,8 @@ private fun ReaderPage(
 
     AsyncImage(
         model = ImageRequest.Builder(context)
-            .data(page.imageUrl)
+            // Either a downloaded File or the network URL; see [ReaderPage.source].
+            .data(page.source)
             .size(decodeWidthPx)
             .crossfade(true)
             .build(),
@@ -414,10 +415,10 @@ private const val MAX_ZOOM = 3f
 /**
  * Width-to-height ratio, as `Modifier.aspectRatio` expects it.
  *
- * [GalleryPage.heightToWidthRatio] is the inverse, so it has to be flipped here.
+ * [ReaderPage.heightToWidthRatio] is the inverse, so it has to be flipped here.
  * Clamped to keep a corrupt or zero-sized page from producing a zero-height slot.
  */
-private fun wordAspectRatio(page: GalleryPage): Float {
+private fun wordAspectRatio(page: ReaderPage): Float {
     if (page.width <= 0 || page.height <= 0) return DEFAULT_ASPECT
     return (page.width.toFloat() / page.height).coerceIn(0.1f, 5f)
 }

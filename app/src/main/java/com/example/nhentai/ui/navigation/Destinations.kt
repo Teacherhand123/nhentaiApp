@@ -1,9 +1,9 @@
 package com.example.nhentai.ui.navigation
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -22,17 +22,22 @@ sealed interface Destination {
         override val route: String = "home"
     }
 
-    data object Search : Destination {
-        override val route: String = "search"
+    /**
+     * Downloads.
+     *
+     * Replaces the search tab: searching now starts from the box at the top of
+     * Home, which is where a query is typed and therefore where it belongs.
+     */
+    data object Downloads : Destination {
+        override val route: String = "downloads"
     }
 
     /**
-     * Search, pre-filled with a query.
+     * Search results, opened from the box on Home or from a tag on a detail
+     * screen.
      *
-     * A separate destination from [Search] rather than an optional argument on it:
-     * tapping a tag on a detail screen is a push onto the back stack, and back has
-     * to return to that detail screen. Folding it into the tab destination would
-     * make the tab the target and lose the gallery underneath.
+     * A pushed destination rather than a tab: back has to return to whatever
+     * started the search, whether that is Home or the gallery a tag was tapped on.
      *
      * The query is carried as a base64url string. The nhentai query syntax
      * contains `/`, `:`, `"` and `>`; percent-encoding it inside a path segment is
@@ -101,23 +106,40 @@ sealed interface Destination {
     }
 
     /**
-     * Detail destinations, not yet reachable from the UI.
-     * Kept here as documentation of the intended graph.
+     * Gallery detail.
+     *
+     * [ARG_OFFLINE] marks a gallery opened from the downloads screen. That screen
+     * exists to read what is on disk, so its detail view leaves out everything that
+     * needs the network -- related galleries above all, which would be a strip of
+     * blank covers offline.
      */
     data object GalleryDetail {
         const val ARG_GALLERY_ID = "gallery_id"
-        val route: String = "gallery/{$ARG_GALLERY_ID}"
+        const val ARG_OFFLINE = "offline"
+        val route: String = "gallery/{$ARG_GALLERY_ID}?$ARG_OFFLINE={$ARG_OFFLINE}"
 
-        fun createRoute(galleryId: Long): String = "gallery/$galleryId"
+        fun createRoute(galleryId: Long, offline: Boolean = false): String =
+            "gallery/$galleryId?$ARG_OFFLINE=$offline"
     }
 
+    /**
+     * Full-screen reader.
+     *
+     * [ARG_OFFLINE] mirrors the flag on [GalleryDetail]: a gallery opened from the
+     * downloads screen is read from its saved pages and never from the network, so
+     * it works with the radio off and does not spend traffic on what is already on
+     * disk. A gallery opened from anywhere else streams from the CDN as before.
+     */
     data object Reader {
         const val ARG_GALLERY_ID = "gallery_id"
         const val ARG_PAGE = "page"
-        val route: String = "reader/{$ARG_GALLERY_ID}?$ARG_PAGE={$ARG_PAGE}"
+        const val ARG_OFFLINE = "offline"
 
-        fun createRoute(galleryId: Long, page: Int = 1): String =
-            "reader/$galleryId?$ARG_PAGE=$page"
+        val route: String =
+            "reader/{$ARG_GALLERY_ID}?$ARG_PAGE={$ARG_PAGE}&$ARG_OFFLINE={$ARG_OFFLINE}"
+
+        fun createRoute(galleryId: Long, page: Int = 1, offline: Boolean = false): String =
+            "reader/$galleryId?$ARG_PAGE=$page&$ARG_OFFLINE=$offline"
     }
 }
 
@@ -128,7 +150,11 @@ enum class TopLevelDestination(
     val icon: ImageVector,
 ) {
     HOME(Destination.Home, com.example.nhentai.R.string.nav_home, Icons.Outlined.Home),
-    SEARCH(Destination.Search, com.example.nhentai.R.string.nav_search, Icons.Outlined.Search),
+    DOWNLOADS(
+        Destination.Downloads,
+        com.example.nhentai.R.string.nav_downloads,
+        Icons.Outlined.Download,
+    ),
     FAVORITES(
         Destination.Favorites,
         com.example.nhentai.R.string.nav_favorites,

@@ -1,0 +1,157 @@
+package com.example.nhentai.ui.feature.settings.sections
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Brightness4
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import com.example.nhentai.data.preferences.ReaderSettings
+import com.example.nhentai.data.preferences.ThemeMode
+import com.example.nhentai.data.preferences.ThemeSettings
+import com.example.nhentai.ui.feature.settings.components.SettingsDivider
+import com.example.nhentai.ui.feature.settings.components.SettingsRow
+import com.example.nhentai.ui.feature.settings.components.SettingsSection
+
+/**
+ * Preferences that change how the app looks and behaves.
+ *
+ * Everything here applies immediately -- there is no save button anywhere in
+ * Settings, and a switch that silently waited to be confirmed would be the one
+ * thing users would not think to check.
+ */
+@Composable
+fun PersonalizationSettingsSection(
+    settings: ReaderSettings,
+    theme: ThemeSettings,
+    onAccentChange: (Color) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onNeutralSurfacesChange: (Boolean) -> Unit,
+    onPrefetchOnWifiOnlyChange: (Boolean) -> Unit,
+    onPrefetchPageCountChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsSection(title = "Personalization", modifier = modifier) {
+        SettingsRow(
+            title = "Accent colour",
+            description = "Everything else is derived from it, so the app stays readable.",
+            icon = Icons.Outlined.Palette,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PresetAccents.forEach { color ->
+                ColorSwatch(
+                    color = color,
+                    selected = color.toArgb() == theme.accent.toArgb(),
+                    onClick = { onAccentChange(color) },
+                )
+            }
+        }
+
+        SettingsDivider()
+
+        SettingsRow(
+            title = "Appearance",
+            description = "Follow the device, or force one mode.",
+            icon = Icons.Outlined.Brightness4,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ThemeMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = theme.mode == mode,
+                    onClick = { onThemeModeChange(mode) },
+                    label = {
+                        Text(mode.label, style = MaterialTheme.typography.labelLarge)
+                    },
+                )
+            }
+        }
+
+        SettingsDivider()
+
+        SettingsRow(
+            title = "Neutral backgrounds",
+            description = "Keeps surfaces grey instead of tinting them with the accent.",
+            trailing = {
+                Switch(
+                    checked = theme.neutralSurfaces,
+                    onCheckedChange = onNeutralSurfacesChange,
+                )
+            },
+        )
+
+        SettingsDivider()
+
+        SettingsRow(
+            title = "Prefetch on Wi-Fi only",
+            description = "Warms the next pages ahead of time. Off lets it use mobile data.",
+            icon = Icons.Outlined.Wifi,
+            trailing = {
+                Switch(
+                    checked = settings.prefetchOnWifiOnly,
+                    onCheckedChange = onPrefetchOnWifiOnlyChange,
+                )
+            },
+        )
+
+        SettingsDivider()
+
+        // A row of chips rather than a drop-down: there are four options and the
+        // whole point is to see which one is active without opening anything.
+        SettingsRow(
+            title = "Pages to prefetch",
+            description = if (settings.prefetchPageCount == 0) {
+                "Off — each page loads when you reach it."
+            } else {
+                "How many pages ahead to load while you read."
+            },
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PREFETCH_OPTIONS.forEach { count ->
+                FilterChip(
+                    selected = settings.prefetchPageCount == count,
+                    onClick = { onPrefetchPageCountChange(count) },
+                    label = {
+                        Text(
+                            text = if (count == 0) "Off" else count.toString(),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Page counts offered by the prefetch chips. Zero disables prefetching. */
+private val PREFETCH_OPTIONS = listOf(0, 1, 2, 3)

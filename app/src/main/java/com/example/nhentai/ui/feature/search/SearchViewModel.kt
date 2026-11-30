@@ -127,7 +127,14 @@ class SearchViewModel @Inject constructor(
     fun goToNextPage() = goToPage(_uiState.value.currentPage + 1)
     fun goToLastPage() = goToPage(_uiState.value.totalPages)
 
-    private fun goToPage(page: Int) {
+    /**
+     * Jumps to [page], ignoring out-of-range and duplicate requests.
+     *
+     * Public as well as used by the four navigation buttons: the page label is
+     * tappable and can carry any number the user typed, so that path needs the same
+     * guard.
+     */
+    fun goToPage(page: Int) {
         val state = _uiState.value
         if (state.isPageLoading || page < 1 || page > state.totalPages) return
         if (page == state.currentPage) return

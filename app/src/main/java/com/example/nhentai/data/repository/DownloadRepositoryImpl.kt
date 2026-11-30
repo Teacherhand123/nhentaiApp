@@ -1,0 +1,631 @@
+package com.example.nhentai.data.repository
+
+import android.content.Context
+import android.util.Log
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.example.nhentai.data.download.MangaDownloadWorker
+import com.example.nhentai.data.download.ServerReachability
+import com.example.nhentai.data.download.galleryBytes
+import com.example.nhentai.data.local.download.DownloadMeta
+import com.example.nhentai.data.local.download.DownloadMetaStore
+import com.example.nhentai.data.local.download.DownloadPaths
+import com.example.nhentai.data.local.download.DownloadTitle
+import com.example.nhentai.data.local.download.deleteGallery
+import com.example.nhentai.data.local.download.isComplete
+import com.example.nhentai.data.local.download.totalDownloadedBytes
+import com.example.nhentai.data.preferences.ReadingProgressStore
+import com.example.nhentai.data.storage.QuotaCheck
+import com.example.nhentai.data.storage.StorageQuota
+import com.example.nhentai.data.repository.ImageUrlBuilderProvider
+import com.example.nhentai.domain.model.DownloadProgress
+import com.example.nhentai.domain.model.DownloadedGallery
+import com.example.nhentai.domain.model.DownloadedTag
+import com.example.nhentai.domain.model.TagKind
+import com.example.nhentai.domain.repository.DownloadRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Default [DownloadRepository].
+ *
+ * Owns the sequence a download needs but neither worker does on its own: queue the
+ * coordinator, watch the page workers land, and write the metadata once the last
+ * one finishes.
+ *
+ * # Where progress comes from
+ *
+ * The filesystem, not WorkManager. Counting finished page workers would give the
+ * same number, but it would be wrong after the process is killed and the queue is
+ * rebuilt -- files already on disk are not re-downloaded, so the worker count
+ * starts from zero again while the folder is half full. Counting files is the only
+ * figure that stays correct across a restart.
+ */
+@Singleton
+class DownloadRepositoryImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val paths: DownloadPaths,
+    private val metaStore: DownloadMetaStore,
+    private val images: ImageUrlBuilderProvider,
+    private val reachability: ServerReachability,
+    private val readingProgress: ReadingProgressStore,
+    private val storageQuota: StorageQuota,
+) : DownloadRepository {
+
+    private val workManager: WorkManager get() = WorkManager.getInstance(context)
+
+    /**
+     * Fires when the contents of the download folders change.
+     *
+     * A conflating broadcast rather than a state: a listener only needs to know
+     * that "something changed", and firing twice for two pages in the same instant
+     * should cost one re-read, not two. `extraBufferCapacity` lets a signal emitted
+     * while nothing is listening be delivered to the next subscriber instead of
+     * being dropped.
+     */
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /**
+     * Every gallery on disk, finished ones first and then whatever is resumable.
+     *
+     * # Why this is driven by a signal rather than by a scan
+     *
+     * The list used to be read once, when the screen subscribed. That produced the
+     * most confusing bug in this feature: a gallery downloaded while the screen was
+     * open appeared to vanish the moment it finished. The gallery is only readable
+     * once its metadata is written, which happens at the very end, so the one read
+     * had happened before there was anything to read -- and nothing was going to
+     * read again.
+     *
+     * A ticker would fix it, but it would scan every gallery folder on a schedule
+     * whether anything changed or not. Instead the list is read once on subscription
+     * and then re-read only when something says it changed ([changes]). Nothing here
+     * scans on a timer: a dormant screen costs nothing, and the one gap a timer
+     * would have covered -- folders touched by something outside this app -- is what
+     * the refresh button is for.
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    override fun downloadedGalleries(): Flow<List<DownloadedGallery>> =
+        // `onStart` rather than a signal in the buffer: the first read has to
+        // happen immediately, so it is emitted *before* the debounce instead of
+        // going through it. A screen that waited 150ms for its own opening scan
+        // would open empty.
+        flow {
+            emit(snapshotOnDisk())
+            emitAll(changes.debounce(SIGNAL_DEBOUNCE_MS).map { snapshotOnDisk() })
+        }
+            // A change signal fires for a page landing as well as for a gallery
+            // finishing; without this the grid would rebuild on every page.
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.IO)
+
+    /**
+     * Reads the download folders.
+     *
+     * Driven by the folders themselves, not by the metadata files. A gallery whose
+     * run was interrupted can end up with pages and no record of them, and reading
+     * through the metadata would make those pages invisible: space taken up with no
+     * way to finish or remove them, which is the one outcome worth avoiding here.
+     * Listing the folders means every byte on disk has a card.
+     */
+    private fun snapshotOnDisk(): List<DownloadedGallery> {
+        val root = paths.root
+        val folders = root.listFiles().orEmpty().filter { it.isDirectory }
+
+        return folders
+            .mapNotNull { dir ->
+                val galleryId = dir.name.toLongOrNull() ?: return@mapNotNull null
+
+                val onDisk = paths.existingPages(galleryId)
+                    .count { it.value.length() > 0 }
+                if (onDisk == 0) return@mapNotNull null
+
+                // The metadata is preferred when present -- it carries the title,
+                // the page count and the tags, none of which can be recovered from
+                // the files. Without it the folder is still shown, described by the
+                // only things it can say about itself.
+                val cover = paths.coverFile(galleryId)
+                val meta = metaStore.readNow(galleryId)
+                if (meta != null) {
+                    meta.toDomain(cover, onDisk)
+                } else {
+                    orphanedGallery(galleryId, onDisk, cover)
+                }
+            }
+            .sortedWith(
+                // Finished galleries first, then those still in progress, each
+                // group newest first. A partial download has no completion time, so
+                // ordering purely by that would scatter it unpredictably.
+                compareByDescending<DownloadedGallery> { it.isComplete }
+                    .thenByDescending { it.completedAt },
+            )
+    }
+
+    /**
+     * A gallery assembled from its folder alone.
+     *
+     * Represents pages left behind by a run that never wrote a record. The page
+     * count is reported as zero because the real one only exists in the API
+     * response, and inventing one would draw a progress bar against a made-up
+     * total. The downloads screen treats zero as "not known yet", which is the
+     * honest reading and still offers to resume.
+     */
+    private fun orphanedGallery(
+        galleryId: Long,
+        pagesOnDisk: Int,
+        coverFile: File?,
+    ): DownloadedGallery =
+        DownloadedGallery(
+            galleryId = galleryId,
+            mediaId = "",
+            title = "Gallery $galleryId",
+            pageCount = 0,
+            downloadedPages = pagesOnDisk,
+            // Counted rather than recorded: there is no metadata to read a size
+            // from, and the folder is the only source anyway.
+            totalBytes = paths.galleryBytes(galleryId),
+            completedAt = 0,
+            tags = emptyList(),
+            coverFile = coverFile,
+        )
+
+    /**
+     * Signals that what is on disk has changed.
+     *
+     * Emitted by this repository after it writes or deletes something, and by the
+     * worker when it finishes a gallery -- including a partial one.
+     */
+    fun notifyDiskChanged() {
+        changes.tryEmit(Unit)
+    }
+
+    /**
+     * Forces the next read of [downloadedGalleries] to come from disk.
+     *
+     * Used by the manual refresh. Everything this app writes already announces
+     * itself, so the only reason to ask for a re-read is that something *else*
+     * touched the folders.
+     */
+    override suspend fun refreshDownloads() {
+        notifyDiskChanged()
+    }
+
+    /**
+     * Galleries being downloaded, re-emitted as their pages land.
+     *
+     * # Why this asks WorkManager rather than remembering what it queued
+     *
+     * The set of running downloads used to be a field that [download] added to
+     * and removed from. That broke in the most ordinary way possible: the caller
+     * of [download] is a view model, leaving the screen cancels its scope, and
+     * the coroutine's `finally` then removed the id -- while the worker, which is
+     * what actually does the fetching, carried on downloading happily into the
+     * background. The screen then reported "no downloads" for a gallery that was
+     * half on disk.
+     *
+     * WorkManager outlives every view model, so it is asked instead. It already
+     * knows which galleries are queued, and the coordinator has published the page
+     * count, so no separate bookkeeping is needed.
+     *
+     * # Why it polls
+     *
+     * Nothing notifies this object when a page file appears -- the worker writes it
+     * directly. The interval is deliberately coarse: counting files is a directory
+     * scan, and a gallery being downloaded holds no more than a few hundred, so
+     * five times a second reads as smooth without being expensive. When nothing is
+     * running the interval stretches out, and the read still happens so that a
+     * download queued from another screen shows up here.
+     */
+    override fun activeDownloads(): Flow<List<DownloadProgress>> = flow {
+        // The previous tick's gallery ids, so a download that is no longer running
+        // can be noticed. WorkManager cannot push that event here, and it is the
+        // one moment the saved list is guaranteed to have gained something.
+        var previouslyRunning = emptySet<Long>()
+
+        while (true) {
+            val running = runningCoordinatorIds()
+            val runningIds = running.mapTo(HashSet()) { (id, _) -> id }
+
+            // A gallery that has stopped running has either finished or given up;
+            // either way it now has metadata to read.
+            if (previouslyRunning.any { it !in runningIds }) {
+                notifyDiskChanged()
+            }
+            previouslyRunning = runningIds
+
+            emit(running.mapNotNull { (id, info) -> progressFor(id, info) })
+
+            if (running.isEmpty()) delay(IDLE_POLL_INTERVAL_MS) else delay(POLL_INTERVAL_MS)
+        }
+    }
+        // Most ticks find nothing changed -- between two page downloads, or while
+        // the coordinator is still fetching the gallery's detail. Passing those
+        // through would rebuild the grid twice a second for no reason, which on a
+        // list of covers is visible as flicker.
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    override suspend fun download(galleryId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        if (isCompleteOnDisk(galleryId)) {
+            return@withContext Result.success(Unit)
+        }
+
+        // Check the route before queueing anything.
+        //
+        // Queueing first and letting the worker discover an unreachable server
+        // would mean the caller gets `success` for something that is about to
+        // fail, and the failure would surface minutes later somewhere the user is
+        // not looking. Probing here costs a few seconds in the bad case, nothing
+        // noticeable in the good one, and lets this return a real error.
+        if (!reachability.isReachable()) {
+            Log.w(TAG, "not queueing $galleryId: server unreachable")
+            return@withContext Result.failure(
+                IOException("Server unreachable \u2014 check your connection or proxy"),
+            )
+        }
+
+        // Refuse rather than start something that cannot fit.
+        //
+        // The cache is not cleared here on purpose: that is a startup remedy, and
+        // doing it on every download tap would clear, refill and clear again as the
+        // user browses between downloads. By the time the user is asking for a
+        // gallery to be saved, the honest answer if it will not fit is to say so.
+        val quota = storageQuota.check()
+        if (quota is QuotaCheck.Exceeded) {
+            Log.w(TAG, "not queueing $galleryId: storage limit reached")
+            return@withContext Result.failure(
+                IOException(
+                    "Storage limit reached \u2014 delete a download or raise the limit",
+                ),
+            )
+        }
+
+        val request = OneTimeWorkRequestBuilder<MangaDownloadWorker>()
+            .setInputData(workDataOf(MangaDownloadWorker.KEY_GALLERY_ID to galleryId))
+            .addTag(DOWNLOAD_TAG)
+            .addTag("$GALLERY_TAG_PREFIX$galleryId")
+            .setConstraints(
+                Constraints.Builder()
+                    // Deliberately not `UNMETERED`: a download is something the user
+                    // asked for, so it should run on whatever connection they are
+                    // on. Background prefetch is the one that watches the data plan.
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            // One gallery, one download at a time; a second tap while it is running
+            // should not queue a duplicate coordinator.
+            .build()
+
+        runCatching {
+            workManager
+                .beginUniqueWork(
+                    coordinatorName(galleryId),
+                    ExistingWorkPolicy.KEEP,
+                    request,
+                )
+                .enqueue()
+            Unit
+        }.onFailure { Log.w(TAG, "could not queue $galleryId", it) }
+    }
+
+    /**
+     * Stops a running download, then removes what it wrote.
+     *
+     * The ordering matters and so does the wait: `cancelUniqueWork` only *signals*
+     * the worker, which may be mid-request. Deleting the folder immediately would
+     * let that in-flight page finish and `mkdirs` the directory back into
+     * existence, leaving a stray folder holding one or two pages. Awaiting the
+     * cancellation drains that window, so the folder is gone when this returns.
+     *
+     * The await is bounded: a worker stuck in a blocked network call cannot hold
+     * the deletion forever, and the leftover-page case is merely untidy, not
+     * harmful.
+     */
+    private suspend fun cancelAndAwait(galleryId: Long) {
+        val operation = workManager.cancelUniqueWork(coordinatorName(galleryId))
+        withContext(Dispatchers.IO) {
+            runCatching {
+                operation.result.get(CANCEL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
+        }
+    }
+
+    override suspend fun cancel(galleryId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            cancelAndAwait(galleryId)
+            // Remove the pages too: a cancelled download that leaves half a folder
+            // behind would be resumed by the next attempt, which is not what the
+            // user asked for.
+            paths.deleteGallery(galleryId)
+            notifyDiskChanged()
+        }
+    }
+
+    override suspend fun delete(galleryId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            cancelAndAwait(galleryId)
+            if (!paths.deleteGallery(galleryId)) error("could not delete gallery $galleryId")
+            // The remembered page goes with the folder: it describes a gallery that
+            // is no longer there, and would otherwise be applied to a fresh download
+            // of the same id, reopening it on a page the user never read.
+            readingProgress.forget(galleryId)
+            // Announce it rather than waiting for the heartbeat: the card should
+            // leave the grid as the finger lifts.
+            notifyDiskChanged()
+        }
+    }
+
+    override suspend fun isDownloaded(galleryId: Long): Boolean = withContext(Dispatchers.IO) {
+        isCompleteOnDisk(galleryId)
+    }
+
+    /**
+     * Deletes every download.
+     *
+     * Each gallery goes through the same cancellation and forgetting as a single
+     * delete, so a download in flight is stopped rather than left writing into a
+     * folder that is being removed.
+     */
+    override suspend fun deleteAll(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ids = paths.root.listFiles()
+                .orEmpty()
+                .filter { it.isDirectory }
+                .mapNotNull { it.name.toLongOrNull() }
+
+            ids.forEach { id ->
+                cancelAndAwait(id)
+                paths.deleteGallery(id)
+                readingProgress.forget(id)
+            }
+
+            notifyDiskChanged()
+        }
+    }
+
+    override suspend fun downloadedGalleriesCount(): Int = withContext(Dispatchers.IO) {
+        val root = paths.root
+        if (!root.exists()) return@withContext 0
+        root.listFiles()
+            .orEmpty()
+            .count { dir ->
+                dir.isDirectory && paths.existingPages(dir.name.toLongOrNull() ?: -1L)
+                    .any { it.value.length() > 0 }
+            }
+    }
+
+    override suspend fun totalBytes(): Long = paths.totalDownloadedBytes()
+
+    /**
+     * True when every page of [galleryId] is on disk.
+     *
+     * Counted from the folder rather than trusted from the metadata. The metadata
+     * says what was true when it was written; the folder says what is true now, and
+     * only the folder decides whether the gallery can be read offline. Reading the
+     * count from the file meant a gallery whose pages had gone missing -- or whose
+     * metadata claimed a completed download that was interrupted mid-write -- was
+     * reported as done and could never be repaired.
+     */
+    private suspend fun isCompleteOnDisk(galleryId: Long): Boolean {
+        val meta = metaStore.read(galleryId) ?: return false
+        if (meta.pageCount <= 0) return false
+        val onDisk = paths.existingPages(galleryId).count { it.value.length() > 0 }
+        return onDisk >= meta.pageCount
+    }
+
+    /**
+     * Progress for one gallery, or null when it is neither running nor on disk.
+     *
+     * Progress is counted from the filesystem, but everything *descriptive* --
+     * title, page count, cover -- prefers what the coordinator reported, falling
+     * back to the metadata file. That ordering matters while a download is in
+     * flight: the metadata file does not exist yet, so without the coordinator's
+     * report there would be no title and no denominator.
+     */
+    private fun progressFor(galleryId: Long, coordinator: CoordinatorInfo?): DownloadProgress? {
+        val dir = paths.galleryDir(galleryId)
+        val meta = metaStore.readNow(galleryId)
+
+        // Neither a folder nor a queued coordinator means this gallery is not
+        // downloading -- it is either finished (and therefore in the saved list)
+        // or never started.
+        if (!dir.exists() && coordinator == null) return null
+
+        // One directory pass yields both figures. Counting files and summing their
+        // sizes separately would scan the gallery twice per tick, five times a
+        // second, for a number that is always wanted alongside the other.
+        val pages = if (dir.exists()) paths.existingPages(galleryId) else emptyMap()
+        val onDisk = pages.count { it.value.length() > 0 }
+        val bytes = pages.values.sumOf { it.length() }
+
+        return DownloadProgress(
+            galleryId = galleryId,
+            title = coordinator?.title
+                ?: meta?.title?.pretty
+                ?: "Gallery $galleryId",
+            downloadedPages = onDisk,
+            pageCount = coordinator?.pageCount ?: meta?.pageCount ?: 0,
+            thumbnailUrl = coordinator?.thumbnailUrl
+                ?: meta?.let { coverUrlFor(it.mediaId) }
+                .orEmpty(),
+            totalBytes = bytes,
+        )
+    }
+
+    /**
+     * Every gallery with a coordinator that has not finished, and what it reported.
+     *
+     * WorkManager is the only component that knows this: a download outlives both
+     * the screen that started it and the process that queued it.
+     *
+     * Coordinators are found by tag rather than by remembering what was queued.
+     * Every request is tagged [DOWNLOAD_TAG] when it is enqueued, so this can ask
+     * for all of them at once -- WorkManager has no way to enumerate unique-work
+     * names, and reconstructing the set in memory is what broke before.
+     */
+    private fun runningCoordinatorIds(): List<Pair<Long, CoordinatorInfo?>> {
+        val infos = runCatching {
+            workManager.getWorkInfosByTag(DOWNLOAD_TAG).get()
+        }.getOrNull().orEmpty()
+
+        return infos.mapNotNull { info ->
+            // A finished request stays in WorkManager until it is pruned, and a
+            // completed gallery belongs in the saved list, not the progress list.
+            if (info.state.isFinished) return@mapNotNull null
+
+            // The id is in the progress while the worker runs, and in the tag as
+            // soon as it is queued -- a card has to appear the moment the user taps
+            // download, not once the coordinator has fetched the gallery.
+            val galleryId = info.progress.getLong(MangaDownloadWorker.KEY_GALLERY_ID, 0L)
+                .takeIf { it != 0L }
+                ?: info.tags.firstNotNullOfOrNull { tag ->
+                    tag.takeIf { it.startsWith(GALLERY_TAG_PREFIX) }
+                        ?.removePrefix(GALLERY_TAG_PREFIX)
+                        ?.toLongOrNull()
+                }
+                ?: return@mapNotNull null
+
+            galleryId to readCoordinatorInfo(info)
+        }
+    }
+
+    /**
+     * What a running coordinator has published about its gallery.
+     *
+     * Read from the work info rather than kept in memory so it survives the
+     * process being recreated with the queue intact; a page count held in a field
+     * would be lost exactly when it is most needed.
+     */
+    private fun readCoordinatorInfo(workInfo: WorkInfo): CoordinatorInfo? {
+        val progress = workInfo.progress
+        val pageCount = progress.getInt(MangaDownloadWorker.PROGRESS_PAGE_COUNT, 0)
+        if (pageCount <= 0) return null
+
+        return CoordinatorInfo(
+            pageCount = pageCount,
+            title = progress.getString(MangaDownloadWorker.PROGRESS_TITLE).orEmpty(),
+            thumbnailUrl = progress.getString(MangaDownloadWorker.PROGRESS_THUMBNAIL).orEmpty(),
+        )
+    }
+
+    /**
+     * Cover URL rebuilt from a stored media id.
+     *
+     * The metadata file holds the id, not the URL, so the host can be resolved
+     * against the current CDN config each time the list is drawn.
+     */
+    private fun coverUrlFor(mediaId: String): String {
+        if (mediaId.isBlank()) return ""
+        return runCatching {
+            images.current().coverUrl(mediaId, "galleries/$mediaId/cover.webp")
+        }.getOrDefault("")
+    }
+
+    /** What a running coordinator knows about its gallery. */
+    private data class CoordinatorInfo(
+        val pageCount: Int,
+        val title: String,
+        val thumbnailUrl: String,
+    )
+
+    private companion object {
+        const val TAG = "Downloads"
+
+        /** Re-read interval while a download is running. */
+        const val POLL_INTERVAL_MS = 500L
+
+        /**
+         * How long to wait for a cancelled worker to actually stop.
+         *
+         * A worker blocked in a network call cannot observe the cancellation until
+         * that call returns, so waiting indefinitely would hang a delete behind a
+         * request that may have a 20-second read timeout. Long enough to drain the
+         * usual case, short enough not to feel stuck.
+         */
+        const val CANCEL_TIMEOUT_SECONDS = 5L
+
+        /**
+         * How long the change signals are allowed to settle before a re-read.
+         *
+         * Several downloads finishing at once -- or a gallery's last page landing
+         * and its metadata being written in the same breath -- produce a burst of
+         * signals. Each one would otherwise cost a full walk of every gallery
+         * folder, and only the last result would ever be seen.
+         *
+         * Short enough to stay imperceptible: nothing the user does should appear
+         * to wait for it.
+         */
+        const val SIGNAL_DEBOUNCE_MS = 150L
+
+        /** Re-read interval when nothing is running, so a new download is noticed. */
+        const val IDLE_POLL_INTERVAL_MS = 1_000L
+
+
+
+        fun coordinatorName(galleryId: Long) = "download-gallery-$galleryId"
+
+        /**
+         * Tag carried by every coordinator request.
+         *
+         * WorkManager cannot list unique-work names, so a shared tag is how the
+         * progress flow finds every running download at once.
+         */
+        const val DOWNLOAD_TAG = "gallery-download"
+
+        /**
+         * Per-gallery tag, `gallery-id-701654`.
+         *
+         * Carries the id so a request that has been queued but not yet started --
+         * and therefore has no progress yet -- can still be attributed to a
+         * gallery. Without it a card would only appear once the coordinator had
+         * fetched the gallery, which is a second of nothing after the tap.
+         */
+        const val GALLERY_TAG_PREFIX = "gallery-id-"
+    }
+}
+
+private fun DownloadMeta.toDomain(
+    coverFile: File?,
+    pagesOnDisk: Int,
+): DownloadedGallery = DownloadedGallery(
+    galleryId = galleryId,
+    mediaId = mediaId,
+    title = title.pretty,
+    pageCount = pageCount,
+    downloadedPages = pagesOnDisk,
+    totalBytes = totalBytes,
+    completedAt = completedAtEpochSeconds,
+    coverFile = coverFile,
+    tags = tags.map { tag ->
+        DownloadedTag(
+            id = tag.id,
+            type = TagKind.fromApi(tag.type),
+            name = tag.name,
+            slug = tag.slug,
+        )
+    },
+)
