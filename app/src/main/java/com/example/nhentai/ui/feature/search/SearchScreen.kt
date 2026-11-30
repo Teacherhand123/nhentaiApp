@@ -44,6 +44,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.ui.component.EmptyState
+import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
@@ -184,9 +185,12 @@ private fun SearchContent(
         ) {
             Column(
                 modifier = Modifier
-                    // Applied here rather than on the parent so the layer can be
-                    // translated above y=0 without the inset being clipped.
-                    .windowInsetsPadding(WindowInsets.statusBars),
+                    // The inset lives here rather than on the translated layer, so
+                    // the content can slide above y=0 without being clipped.
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                // Same spacing the home screen puts between its controls.
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SearchField(
                     value = fieldValue,
@@ -199,7 +203,6 @@ private fun SearchContent(
                         fieldValue = TextFieldValue("")
                         onClear()
                     },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
 
                 // The underline in the field says "something here is wrong"; this
@@ -209,16 +212,11 @@ private fun SearchContent(
                         messageFor(error),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
 
-                SortRow(
-                    selected = uiState.sort,
-                    onSelect = onSortChange,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-                HorizontalDivider(Modifier.padding(top = 4.dp))
+                SortRow(selected = uiState.sort, onSelect = onSortChange)
             }
         }
 
@@ -365,18 +363,22 @@ private fun SortRow(
         GallerySortOrder.POPULAR to "All time",
     )
 
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(options.size) { index ->
-            val (option, label) = options[index]
-            FilterChip(
-                selected = option == selected,
-                onClick = { onSelect(option) },
-                label = { Text(label) },
-            )
+    androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxWidth()) {
+        FloatingPill(modifier = Modifier.fillMaxWidth()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(options.size) { index ->
+                    val (option, label) = options[index]
+                    FilterChip(
+                        selected = option == selected,
+                        onClick = { onSelect(option) },
+                        label = { Text(label) },
+                    )
+                }
+            }
         }
     }
 }

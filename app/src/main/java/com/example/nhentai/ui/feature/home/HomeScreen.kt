@@ -49,6 +49,7 @@ import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.PageBar
+import com.example.nhentai.ui.component.TopFloatingPill
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
@@ -332,15 +333,8 @@ private fun TopTabBar(
     var measuredHeight by remember { mutableStateOf(0.dp) }
     val hiddenOffset = with(density) { (measuredHeight + 4.dp).toPx() }
 
-    Surface(
+    TopFloatingPill(
         modifier = modifier
-            // Push the pill below the status bar.
-            //
-            // The scaffold no longer folds insets in, so nothing stops the pill
-            // from being drawn at y=0 — directly under a centred punch-hole camera,
-            // which is exactly where the clock lives. This inset applies to the
-            // pill only; the content behind it still starts at the very top.
-            .windowInsetsPadding(WindowInsets.statusBars)
             .onSizeChanged { size ->
                 val height = with(density) { size.height.toDp() }
                 if (height != measuredHeight) {
@@ -352,14 +346,8 @@ private fun TopTabBar(
                 alpha = visibility
                 translationY = -(1f - visibility) * hiddenOffset
             },
-        // 50% corner radius: the shape follows the measured height instead of a
-        // fixed value, so the ends stay fully rounded whatever the buttons size to.
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
     ) {
-        // The Surface simply wraps the row — no explicit height and no padding.
+        // The pill simply wraps the row — no explicit height and no padding.
         //
         // `SegmentedButton` enforces a 48dp touch target regardless of any height
         // set on it, so constraining the row to 36dp made the buttons overflow the

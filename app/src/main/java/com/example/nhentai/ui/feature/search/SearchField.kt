@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.domain.search.SearchToken
+import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.domain.search.SearchTokenKind
 import com.example.nhentai.domain.search.TokenValidity
 
@@ -49,11 +50,9 @@ fun SearchField(
 ) {
     val colours = searchTokenColours()
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-    ) {
+    // Same pill as the Latest/Popular switch and the page bar, so the three read
+    // as one family of controls rather than three different rounded rectangles.
+    FloatingPill(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
