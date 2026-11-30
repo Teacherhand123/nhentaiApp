@@ -56,6 +56,21 @@ android {
             "\"${localProperty("NHENTAI_API_KEY", "")}\"",
         )
         buildConfigField("String", "USER_AGENT", "\"NhentaiClient/0.1.0 (android)\"")
+
+        // Debug-only credentials for the login probe. Reading them from
+        // local.properties keeps them out of the repository, and out of the
+        // source entirely -- the probe exists to prove the PoW + Turnstile flow
+        // works end to end, which needs a real account.
+        buildConfigField(
+            "String",
+            "PROBE_USERNAME",
+            "\"${localProperty("PROBE_USERNAME", "")}\"",
+        )
+        buildConfigField(
+            "String",
+            "PROBE_PASSWORD",
+            "\"${localProperty("PROBE_PASSWORD", "")}\"",
+        )
     }
 
     buildTypes {

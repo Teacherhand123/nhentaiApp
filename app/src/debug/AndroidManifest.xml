@@ -5,6 +5,18 @@
     <!-- Debug-only: permit cleartext to a local tunnel/mock server. -->
     <application
         android:networkSecurityConfig="@xml/network_security_config"
-        tools:replace="android:networkSecurityConfig" />
+        tools:replace="android:networkSecurityConfig">
+
+        <!--
+          Experiment only: renders the nhentai Turnstile widget in a WebView to
+          find out whether the site key accepts a non-nhentai origin. Debug
+          source set only, so it never reaches a release build.
+        -->
+        <activity
+            android:name=".debug.TurnstileProbeActivity"
+            android:exported="true"
+            android:label="Turnstile Probe" />
+
+    </application>
 
 </manifest>
