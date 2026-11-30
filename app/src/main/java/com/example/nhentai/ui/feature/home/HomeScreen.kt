@@ -227,9 +227,10 @@ private fun HomeContent(
                     start = 12.dp,
                     end = 12.dp,
                     // The status-bar inset is always kept so no gallery lands under
-                    // the clock. The pill's slot is its *measured* height, scaled by
-                    // the chrome fraction so the content reclaims it on scroll.
-                    top = statusBarInset + pillHeight * chromeFraction,
+                    // the clock, and the pill's slot is its measured height. Neither
+                    // scales with the chrome any more: the tab switch is fixed, so
+                    // its space is fixed too.
+                    top = statusBarInset + pillHeight,
                     // The scaffold already reserves the bottom bar and the system
                     // navigation area, so only the pager needs extra room — and it
                     // is the pager's *measured* footprint, not a constant.
@@ -274,7 +275,6 @@ private fun HomeContent(
             TopTabBar(
                 selected = uiState.selectedTab,
                 onSelect = onTabSelected,
-                visibility = chromeFraction,
                 onHeightChanged = { pillHeight = it },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -322,16 +322,14 @@ private fun HomeContent(
 private fun TopTabBar(
     selected: HomeTab,
     onSelect: (HomeTab) -> Unit,
-    visibility: Float,
     onHeightChanged: (Dp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
 
-    // Measured height, used both for the slide distance and reported upward so the
-    // grid can reserve exactly this much space.
+    // Measured height, reported upward so the grid reserves exactly this much
+    // space rather than a guess at it.
     var measuredHeight by remember { mutableStateOf(0.dp) }
-    val hiddenOffset = with(density) { (measuredHeight + 4.dp).toPx() }
 
     TopFloatingPill(
         modifier = modifier
@@ -342,10 +340,13 @@ private fun TopTabBar(
                     onHeightChanged(height)
                 }
             }
-            .graphicsLayer {
-                alpha = visibility
-                translationY = -(1f - visibility) * hiddenOffset
-            },
+            // Fixed in place.
+            //
+            // The tab switch used to slide away with the bottom bar. It no longer
+            // does: it is the only way to change between Latest and Popular, and a
+            // control that has to be scrolled back for is worse than the small
+            // amount of screen it costs. The bottom bar still hides on scroll --
+            // that one is navigation rather than a filter.
     ) {
         // The pill simply wraps the row — no explicit height and no padding.
         //

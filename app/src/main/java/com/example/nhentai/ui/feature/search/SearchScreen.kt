@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -172,6 +174,12 @@ private fun SearchContent(
         WindowInsets.statusBars.getTop(density).toDp()
     }
 
+    // Height of the gesture bar. Needed because this screen's page bar is not
+    // inside the Scaffold's inset content area the way Home's is.
+    val navigationBarInset = WindowInsets.navigationBars
+        .asPaddingValues()
+        .calculateBottomPadding()
+
     // Sorting only means something once there are results to order.
     val showSortRow = uiState.hasSearched && !uiState.hasSyntaxError
 
@@ -255,31 +263,15 @@ private fun SearchContent(
                 onNext = onNext,
                 onLast = onLast,
                 onHeightChanged = { pagerHeight = it },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .graphicsLayer {
-                        // Rides with the bottom bar. The bar's own height is not
-                        // added here because the parent already stops at the system
-                        // bottom edge -- adding it would float this up the screen.
-                        translationY = (1f - chromeFraction) * with(density) {
-                            PAGER_TRAVEL.toPx()
-                        }
-                    },
-                // Same margin as Home, so the bar's height and distance from the
-                // bottom edge match between the two screens.
+                modifier = Modifier.align(Alignment.BottomCenter),
+                // Home's margin. With the chrome hidden this puts the bar exactly
+                // where Home puts it, which is the position that matters: that is
+                // when the user has scrolled down and wants the control.
                 bottomMargin = 12.dp,
             )
         }
     }
 }
-
-/**
- * Distance the page bar travels as the bottom bar hides.
- *
- * Small on purpose. The bar must stay reachable when the user has scrolled to the
- * end of the results, which is exactly when the navigation bar is gone.
- */
-private val PAGER_TRAVEL = 12.dp
 
 /**
  * The grid, or whatever stands in for it.
