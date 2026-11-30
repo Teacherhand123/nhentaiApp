@@ -38,6 +38,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.nhentai.ui.common.PlaceholderScreen
 import com.example.nhentai.ui.common.StatusBarScrim
+import com.example.nhentai.domain.search.toSearchQuery
 import com.example.nhentai.ui.feature.detail.DetailRoute
 import com.example.nhentai.ui.feature.search.SearchRoute
 import com.example.nhentai.ui.feature.settings.SettingsApiKeysRoute
@@ -142,6 +143,32 @@ fun NhentaiApp(
                     chrome = chrome,
                 )
             }
+
+            // Search opened from a tag, with the query already filled in.
+            //
+            // A pushed destination rather than a jump to the Search tab so back
+            // returns to the gallery the tag was tapped on. It has its own
+            // ChromeVisibility because the bottom bar is not shown here -- this is
+            // a screen above the tabs, like detail.
+            composable(
+                route = Destination.SearchQuery.route,
+                arguments = listOf(
+                    navArgument(Destination.SearchQuery.ARG_QUERY) {
+                        type = NavType.StringType
+                    },
+                ),
+                enterTransition = { accountSubEnter() },
+                exitTransition = { accountSubExit() },
+                popEnterTransition = { accountSubPopEnter() },
+                popExitTransition = { accountSubPopExit() },
+            ) {
+                SearchRoute(
+                    onGalleryClick = { galleryId, bounds ->
+                        sharedTransition.begin(galleryId, bounds)
+                        navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
+                    },
+                )
+            }
             topLevelDestination(Destination.Favorites.route) { PlaceholderScreen("Favorites") }
 
             topLevelDestination(Destination.Settings.route) {
@@ -222,6 +249,13 @@ fun NhentaiApp(
                     },
                     onGalleryClick = { galleryId ->
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
+                    },
+                    onTagClick = { tag ->
+                        // Pushed, not switched to the Search tab: back has to
+                        // return to this gallery.
+                        navController.navigate(
+                            Destination.SearchQuery.createRoute(tag.toSearchQuery()),
+                        )
                     },
                 )
             }

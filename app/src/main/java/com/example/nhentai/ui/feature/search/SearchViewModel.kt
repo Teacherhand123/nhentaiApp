@@ -1,5 +1,6 @@
 package com.example.nhentai.ui.feature.search
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.nhentai.data.remote.ApiException
@@ -32,10 +33,26 @@ import javax.inject.Inject
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
+    savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+
+    init {
+        // A query passed on the route -- tapping a tag, for instance -- is applied
+        // here rather than through the debounce: it is a completed query, not
+        // something being typed, so waiting 400ms would just be a pause before the
+        // results the user already asked for.
+        val initial = SearchRouteArgs.query(savedStateHandle)
+        if (initial.isNotBlank()) {
+            val parsed = SearchQueryParser.parse(initial)
+            _uiState.update { it.copy(query = initial, parsed = parsed) }
+            if (parsed.isValid) {
+                load(page = 1, query = initial.trim(), sort = GallerySortOrder.DATE)
+            }
+        }
+    }
 
     /** The debounce timer for the current edit; cancelled on every keystroke. */
     private var debounceJob: Job? = null
@@ -197,5 +214,19 @@ class SearchViewModel @Inject constructor(
          * that results feel like they follow the input.
          */
         const val DEBOUNCE_MILLIS = 400L
+    }
+}
+
+/**
+ * Reads the query out of the navigation arguments, if this instance was opened
+ * with one.
+ *
+ * Kept out of the constructor body: the tab destination has no such argument, so
+ * the lookup has to tolerate its absence rather than assert it.
+ */
+private object SearchRouteArgs {
+    fun query(handle: SavedStateHandle): String {
+        val raw = handle.get<String>(com.example.nhentai.ui.navigation.Destination.SearchQuery.ARG_QUERY)
+        return com.example.nhentai.ui.navigation.Destination.SearchQuery.decode(raw)
     }
 }

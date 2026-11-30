@@ -10,16 +10,27 @@ data class Tag(
     val description: String?,
 )
 
-/** The tag taxonomy used by nhentai. */
-enum class TagKind(val apiValue: String, val label: String) {
-    TAG("tag", "Tag"),
-    ARTIST("artist", "Artist"),
-    PARODY("parody", "Parody"),
-    CHARACTER("character", "Character"),
-    GROUP("group", "Group"),
-    LANGUAGE("language", "Language"),
-    CATEGORY("category", "Category"),
-    UNKNOWN("unknown", "Unknown"),
+/**
+ * The tag taxonomy used by nhentai.
+ *
+ * [displayOrder] puts the groups in the order someone reads a gallery: who made
+ * it, what it is based on, who is in it, what it is -- then the free-form tags,
+ * which are the numerous ones and the least useful as a starting point.
+ */
+enum class TagKind(
+    val apiValue: String,
+    val label: String,
+    /** Lower sorts first. */
+    val displayOrder: Int,
+) {
+    ARTIST("artist", "Artist", 0),
+    GROUP("group", "Group", 1),
+    PARODY("parody", "Parody", 2),
+    CHARACTER("character", "Character", 3),
+    LANGUAGE("language", "Language", 4),
+    CATEGORY("category", "Category", 5),
+    TAG("tag", "Tag", 6),
+    UNKNOWN("unknown", "Other", 7),
     ;
 
     companion object {

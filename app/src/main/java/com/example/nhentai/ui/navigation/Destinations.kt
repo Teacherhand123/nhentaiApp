@@ -26,6 +26,49 @@ sealed interface Destination {
         override val route: String = "search"
     }
 
+    /**
+     * Search, pre-filled with a query.
+     *
+     * A separate destination from [Search] rather than an optional argument on it:
+     * tapping a tag on a detail screen is a push onto the back stack, and back has
+     * to return to that detail screen. Folding it into the tab destination would
+     * make the tab the target and lose the gallery underneath.
+     *
+     * The query is carried as a base64url string. The nhentai query syntax
+     * contains `/`, `:`, `"` and `>`; percent-encoding it inside a path segment is
+     * legal but the extra decode step is one more place to get wrong, and base64url
+     * is safe in a path with no escaping at all.
+     */
+    data object SearchQuery : Destination {
+        const val ARG_QUERY = "query"
+        override val route: String = "search/{$ARG_QUERY}"
+
+        fun createRoute(query: String): String {
+            val encoded = android.util.Base64.encodeToString(
+                query.toByteArray(Charsets.UTF_8),
+                android.util.Base64.URL_SAFE or
+                    android.util.Base64.NO_PADDING or
+                    android.util.Base64.NO_WRAP,
+            )
+            return "search/$encoded"
+        }
+
+        fun decode(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            return runCatching {
+                String(
+                    android.util.Base64.decode(
+                        raw,
+                        android.util.Base64.URL_SAFE or
+                            android.util.Base64.NO_PADDING or
+                            android.util.Base64.NO_WRAP,
+                    ),
+                    Charsets.UTF_8,
+                )
+            }.getOrDefault("")
+        }
+    }
+
     data object Favorites : Destination {
         override val route: String = "favorites"
     }

@@ -159,9 +159,15 @@ private fun SearchContent(
     }
     val headerOffset = with(density) { (headerHeight + statusBarInset).toPx() }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
         // The header scrolls away as one piece: the field, its error line and the
         // sort row are a single control surface, so they move together.
+        //
+        // It floats above the grid rather than taking a slot in a Column. A slot
+        // would leave its background and its empty space behind after it slid
+        // away; floating means the grid really does start at the top of the
+        // screen when the chrome is hidden, which is what "show as much content as
+        // possible" means. The grid reserves room for it with contentPadding.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -216,7 +222,15 @@ private fun SearchContent(
             }
         }
 
-        Box(Modifier.weight(1f)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                // The header floats over this, so everything inside it has to start
+                // below the header's current position. Scaling by the chrome
+                // fraction means the content rises as the header slides away
+                // instead of jumping once it has gone.
+                .padding(top = headerHeight * chromeFraction),
+        ) {
             when {
                 uiState.isEmptyQuery -> {
                     // Nothing searched yet: teach the syntax rather than show an
@@ -284,6 +298,9 @@ private fun SearchContent(
                         contentPadding = PaddingValues(
                             start = 12.dp,
                             end = 12.dp,
+                            // The header's slot is handled by the Box above, which
+                            // applies it once for every state rather than only for
+                            // the grid.
                             // Leave room for the page bar so the last row is not
                             // hidden behind it.
                             bottom = pagerHeight + 12.dp,

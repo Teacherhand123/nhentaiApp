@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -77,6 +78,8 @@ fun DetailRoute(
     onBack: () -> Unit,
     onReaderClick: (galleryId: Long, page: Int) -> Unit,
     onGalleryClick: (galleryId: Long) -> Unit,
+    /** Opens a search for the tapped tag's own namespace and value. */
+    onTagClick: (Tag) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
@@ -186,7 +189,7 @@ fun DetailRoute(
                     state = uiState,
                     transition = transition,
                     onToggleJapaneseTitle = viewModel::toggleJapaneseTitle,
-                    onTagClick = { /* tag browsing lands in the search stage */ },
+                    onTagClick = onTagClick,
                     onGalleryClick = onGalleryClick,
                     onPageClick = onReaderClick,
                     // The cover deliberately starts at the very top of the screen,
@@ -434,36 +437,62 @@ private fun MetadataItem(label: String, value: String) {
     }
 }
 
+/**
+ * Tags, grouped by kind.
+ *
+ * One long horizontal strip hides the structure: on a gallery with sixty tags the
+ * artist is somewhere in the middle and the language is unreachable without
+ * scrolling past everything else. Grouping by kind and giving each group its own
+ * wrapping row means the two or three tags someone actually looks for are visible
+ * without any scrolling at all.
+ *
+ * Groups are ordered by how much they narrow down a gallery -- who made it, what
+ * it parodies, who is in it -- with the free-form tags last, because those are the
+ * numerous ones and the least useful as a starting point.
+ */
 @Composable
 private fun TagSection(
     tags: List<Tag>,
     onTagClick: (Tag) -> Unit,
 ) {
-    // Artists and parodies matter most when skimming, so they lead.
-    val ordered = tags.sortedBy { tag ->
-        when (tag.type) {
-            TagKind.ARTIST -> 0
-            TagKind.PARODY -> 1
-            TagKind.CHARACTER -> 2
-            TagKind.GROUP -> 3
-            TagKind.CATEGORY -> 4
-            TagKind.LANGUAGE -> 5
-            TagKind.TAG -> 6
-            TagKind.UNKNOWN -> 7
-        }
-    }
+    val grouped = tags
+        .groupBy { it.type }
+        .toList()
+        .sortedBy { (kind, _) -> kind.displayOrder }
 
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
+        grouped.forEach { (kind, groupTags) ->
+            TagGroup(
+                label = kind.label,
+                tags = groupTags.sortedBy { it.name },
+                onTagClick = onTagClick,
+            )
+        }
+    }
+}
+
+/** One labelled group of tags, wrapping onto as many lines as it needs. */
+@Composable
+private fun TagGroup(
+    label: String,
+    tags: List<Tag>,
+    onTagClick: (Tag) -> Unit,
+) {
+    Column(modifier = Modifier.padding(bottom = 10.dp)) {
         Text(
-            text = "Tags",
-            style = MaterialTheme.typography.titleMedium,
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items = ordered, key = { it.id }) { tag ->
+            tags.forEach { tag ->
                 TagChip(tag = tag, onClick = { onTagClick(tag) })
             }
         }
