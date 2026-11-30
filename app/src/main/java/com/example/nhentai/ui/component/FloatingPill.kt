@@ -1,6 +1,7 @@
 package com.example.nhentai.ui.component
 
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -55,20 +56,29 @@ fun FloatingPill(
 }
 
 /**
- * Pill used as top chrome, which has to clear the status bar itself.
+ * Pill used as top chrome.
  *
- * Separate from [FloatingPill] because only the top one needs the inset: the bar
- * is drawn at y=0 under a translucent status bar, so without this it would sit
- * beneath a centred punch-hole camera.
+ * Separate from [FloatingPill] because only the top one needs the status bar
+ * inset: the bar is drawn at y=0 under a translucent status bar, so without it the
+ * pill would sit beneath a centred punch-hole camera.
+ *
+ * [extraTopPadding] is added on top of that inset. It exists so the pill can be
+ * pushed down far enough that its upper edge sits *inside* the scrim rather than
+ * starting immediately below it -- the scrim fades out over its last 12dp, and a
+ * pill that begins exactly where the bar ends leaves a visible seam between the
+ * two.
  */
 @Composable
 fun TopFloatingPill(
     modifier: Modifier = Modifier,
     onHeightChanged: (Dp) -> Unit = {},
+    extraTopPadding: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
     FloatingPill(
-        modifier = modifier.windowInsetsPadding(WindowInsets.statusBars),
+        modifier = modifier
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(top = extraTopPadding),
         onHeightChanged = onHeightChanged,
         content = content,
     )

@@ -229,8 +229,9 @@ private fun HomeContent(
                     // The status-bar inset is always kept so no gallery lands under
                     // the clock, and the pill's slot is its measured height. Neither
                     // scales with the chrome any more: the tab switch is fixed, so
-                    // its space is fixed too.
-                    top = statusBarInset + pillHeight,
+                    // its space is fixed too. The overlap is added because the pill
+                    // is pushed down by that much.
+                    top = statusBarInset + PILL_TOP_OVERLAP + pillHeight,
                     // The scaffold already reserves the bottom bar and the system
                     // navigation area, so only the pager needs extra room — and it
                     // is the pager's *measured* footprint, not a constant.
@@ -331,22 +332,24 @@ private fun TopTabBar(
     // space rather than a guess at it.
     var measuredHeight by remember { mutableStateOf(0.dp) }
 
+    // Fixed in place.
+    //
+    // The tab switch used to slide away with the bottom bar. It no longer does: it
+    // is the only way to change between Latest and Popular, and a control that has
+    // to be scrolled back for is worse than the small amount of screen it costs.
+    // The bottom bar still hides on scroll -- that one is navigation, not a filter.
+    //
+    // Pushed down by [PILL_TOP_OVERLAP] so there is a little air between the pill
+    // and the status bar, rather than the pill starting flush against it.
     TopFloatingPill(
-        modifier = modifier
-            .onSizeChanged { size ->
-                val height = with(density) { size.height.toDp() }
-                if (height != measuredHeight) {
-                    measuredHeight = height
-                    onHeightChanged(height)
-                }
+        modifier = modifier.onSizeChanged { size ->
+            val height = with(density) { size.height.toDp() }
+            if (height != measuredHeight) {
+                measuredHeight = height
+                onHeightChanged(height)
             }
-            // Fixed in place.
-            //
-            // The tab switch used to slide away with the bottom bar. It no longer
-            // does: it is the only way to change between Latest and Popular, and a
-            // control that has to be scrolled back for is worse than the small
-            // amount of screen it costs. The bottom bar still hides on scroll --
-            // that one is navigation rather than a filter.
+        },
+        extraTopPadding = PILL_TOP_OVERLAP,
     ) {
         // The pill simply wraps the row — no explicit height and no padding.
         //
@@ -360,6 +363,16 @@ private fun TopTabBar(
         )
     }
 }
+
+/**
+ * Air between the status bar and the tab pill.
+ *
+ * The pill previously started immediately below the status bar inset, which put its
+ * top edge right against the scrim's lower edge -- the two read as one block rather
+ * than as a pill floating over the artwork. A little padding separates them without
+ * pushing the control far enough down to feel detached from the top of the screen.
+ */
+private val PILL_TOP_OVERLAP = 10.dp
 
 @Composable
 private fun ConfigErrorBanner(
