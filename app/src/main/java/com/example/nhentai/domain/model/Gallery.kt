@@ -26,6 +26,15 @@ data class Gallery(
      * when a gallery has no language tag at all.
      */
     val language: Language? = null,
+    /**
+     * Whether this gallery is in the signed-in user's favourites.
+     *
+     * Not part of the list payload -- `GalleryListItem` carries no such flag -- so
+     * it is filled in by whichever screen knows the answer. The favourites screen
+     * sets it to true for everything it loads, and flips it in place when the user
+     * toggles the heart there.
+     */
+    val isFavorited: Boolean = false,
 ) {
     /**
      * Height divided by width, i.e. how many times taller the thumbnail is than it

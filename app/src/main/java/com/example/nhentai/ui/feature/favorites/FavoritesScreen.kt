@@ -80,8 +80,12 @@ fun FavoritesRoute(
 
     // Scroll drives the bottom bar, as on Home. No chrome observer is needed for a
     // header here because this screen does not have one.
-    LaunchedEffect(gridState, uiState.isSignedIn) {
-        if (!uiState.isSignedIn) return@LaunchedEffect
+    //
+    // Keyed on the grid state alone, exactly as Home is. Adding `isSignedIn` made the
+    // observer restart whenever that flipped, and a restart drops the running
+    // `snapshotFlow` along with the last-index bookkeeping -- so the deltas it
+    // reported afterwards were wrong and the bar only ever slid part of the way.
+    LaunchedEffect(gridState) {
         chrome.attachScope(this)
 
         var lastOffset = gridState.firstVisibleItemScrollOffset
@@ -130,7 +134,7 @@ fun FavoritesRoute(
             gridState = gridState,
             onSignInClick = onSignInClick,
             onGalleryClick = onGalleryClick,
-            onRemove = viewModel::removeFavorite,
+            onToggle = viewModel::toggleFavorite,
             onFirst = viewModel::goToFirstPage,
             onPrevious = viewModel::goToPreviousPage,
             onNext = viewModel::goToNextPage,
@@ -148,7 +152,7 @@ private fun FavoritesContent(
     gridState: LazyGridState,
     onSignInClick: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
-    onRemove: (Long) -> Unit,
+    onToggle: (Long) -> Unit,
     onFirst: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -237,7 +241,7 @@ private fun FavoritesContent(
                             gallery = gallery,
                             isUpdating = gallery.id in uiState.updatingIds,
                             onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
-                            onRemove = { onRemove(gallery.id) },
+                            onToggle = { onToggle(gallery.id) },
                         )
                     }
                 }
@@ -267,23 +271,26 @@ private fun FavoritesContent(
 }
 
 /**
- * A gallery card with a remove action.
+ * A gallery card with a favourite toggle.
  *
  * The heart is drawn over the cover rather than beside the title, so it lands on
  * the same spot on every card regardless of how long the title is.
+ *
+ * Tapping it toggles rather than removes. The card stays put either way -- see
+ * [FavoritesViewModel.toggleFavorite] for why.
  */
 @Composable
 private fun FavoriteCard(
     gallery: Gallery,
     isUpdating: Boolean,
     onClick: (Rect) -> Unit,
-    onRemove: () -> Unit,
+    onToggle: () -> Unit,
 ) {
     Box {
         GalleryCard(gallery = gallery, onClick = onClick)
 
         androidx.compose.material3.FilledIconButton(
-            onClick = onRemove,
+            onClick = onToggle,
             enabled = !isUpdating,
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -294,15 +301,24 @@ private fun FavoriteCard(
                 contentColor = MaterialTheme.colorScheme.primary,
             ),
         ) {
-            if (isUpdating) {
-                CircularProgressIndicator(
+            when {
+                isUpdating -> CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                 )
-            } else {
-                androidx.compose.material3.Icon(
+
+                // Filled means saved, outlined means not. The card is still here
+                // because the user may have tapped by mistake and a second tap
+                // puts it back.
+                gallery.isFavorited -> androidx.compose.material3.Icon(
                     Icons.Filled.Favorite,
                     contentDescription = "Remove from favorites",
+                    modifier = Modifier.size(18.dp),
+                )
+
+                else -> androidx.compose.material3.Icon(
+                    Icons.Outlined.FavoriteBorder,
+                    contentDescription = "Add to favorites",
                     modifier = Modifier.size(18.dp),
                 )
             }

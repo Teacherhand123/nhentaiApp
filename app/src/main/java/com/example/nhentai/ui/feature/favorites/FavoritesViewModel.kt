@@ -109,7 +109,11 @@ class FavoritesViewModel @Inject constructor(
                         it.copy(
                             currentPage = paged.page,
                             totalPages = paged.totalPages.coerceAtLeast(1),
-                            galleries = paged.items.distinctBy { gallery -> gallery.id },
+                            // Everything on this screen is a favourite by
+                            // definition; the list payload carries no flag.
+                            galleries = paged.items
+                                .distinctBy { gallery -> gallery.id }
+                                .map { gallery -> gallery.copy(isFavorited = true) },
                             isLoading = false,
                             isPageLoading = false,
                             error = null,
@@ -137,34 +141,43 @@ class FavoritesViewModel @Inject constructor(
     }
 
     /**
-     * Removes a gallery from favourites.
+     * Flips a gallery's favourite state.
      *
-     * Pessimistic: the card stays put, with a spinner on its heart, until the server
-     * confirms. The alternative -- removing it immediately and putting it back on
-     * failure -- briefly tells the user something that is not true yet, and if the
-     * request is slow they see the card vanish and reappear. A short wait with
-     * visible progress is the more honest of the two.
+     * The card is **not** removed from the list. Tapping the heart here is as easy
+     * to do by accident as it is anywhere else, and a card that disappears the
+     * moment it is tapped gives the user nothing to tap again -- the undo costs a
+     * trip to the gallery and back. Leaving it in place with an outlined heart
+     * makes the action reversible with one more tap, which is what a toggle should
+     * be.
+     *
+     * The list is stale until the next refresh: a gallery whose heart is now empty
+     * is no longer a favourite. That is the same trade a checklist makes, and it is
+     * preferable to yanking the row out from under the finger.
+     *
+     * Pessimistic: the heart shows a spinner and does not change until the server
+     * confirms, so the icon never claims something that is not yet true.
      */
-    fun removeFavorite(galleryId: Long) {
+    fun toggleFavorite(galleryId: Long) {
         if (galleryId in _uiState.value.updatingIds) return
-        if (_uiState.value.galleries.none { it.id == galleryId }) return
+        val gallery = _uiState.value.galleries.firstOrNull { it.id == galleryId } ?: return
 
+        val target = !gallery.isFavorited
         _uiState.update { it.copy(updatingIds = it.updatingIds + galleryId) }
 
         viewModelScope.launch {
-            galleryRepository.setFavorite(galleryId, favorite = false).fold(
-                onSuccess = {
+            galleryRepository.setFavorite(galleryId, favorite = target).fold(
+                onSuccess = { favorited ->
                     _uiState.update { state ->
                         state.copy(
-                            galleries = state.galleries.filterNot { it.id == galleryId },
+                            galleries = state.galleries.map { item ->
+                                if (item.id == galleryId) item.copy(isFavorited = favorited) else item
+                            },
                             updatingIds = state.updatingIds - galleryId,
                         )
                     }
-                    _effects.send(FavoritesEffect.ShowMessage("Removed from favorites"))
                 },
                 onFailure = { throwable ->
                     val error = throwable as? ApiException ?: ApiException.Unknown(throwable)
-                    // Nothing to undo: the list was never touched.
                     _uiState.update { it.copy(updatingIds = it.updatingIds - galleryId) }
                     _effects.send(FavoritesEffect.ShowMessage(error.userMessage()))
                 },

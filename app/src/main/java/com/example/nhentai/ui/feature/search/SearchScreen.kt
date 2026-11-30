@@ -118,7 +118,21 @@ fun SearchRoute(
 
     // A new result set starts at the top, without moving the chrome: a
     // programmatic jump is still a scroll and would otherwise slide it out.
+    //
+    // Guarded so returning from a gallery does not undo the restored scroll
+    // position. A `LaunchedEffect` restarts when this composable re-enters the
+    // composition -- which is exactly what happens on the way back -- and although
+    // neither key had changed, the reset ran anyway.
+    var resetForQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var resetForSort by rememberSaveable { mutableStateOf<GallerySortOrder?>(null) }
+
     LaunchedEffect(uiState.activeQuery, uiState.activeSort) {
+        if (resetForQuery == uiState.activeQuery && resetForSort == uiState.activeSort) {
+            return@LaunchedEffect
+        }
+        resetForQuery = uiState.activeQuery
+        resetForSort = uiState.activeSort
+
         chrome.holdDuringProgrammaticScroll {
             gridState.scrollToItem(0)
         }
