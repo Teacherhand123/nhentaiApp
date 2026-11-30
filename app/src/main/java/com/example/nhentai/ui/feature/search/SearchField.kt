@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -19,27 +18,30 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.domain.search.SearchToken
-import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.domain.search.SearchTokenKind
 import com.example.nhentai.domain.search.TokenValidity
+import com.example.nhentai.ui.component.FloatingPill
 
 /**
  * The query input.
  *
- * Built on [BasicTextField] rather than the Material text field because the
- * content has to be an [AnnotatedString]: each token is coloured by what it means,
- * which a plain string field cannot express. Material's field would also add
- * label and container chrome this screen does not want.
+ * Built on [BasicTextField] rather than a Material text field because the content
+ * has to be an [AnnotatedString]: each token is coloured by what it means, which a
+ * plain string field cannot express. Material's field would also add label and
+ * container chrome this screen does not want.
  */
 @Composable
 fun SearchField(
@@ -51,18 +53,18 @@ fun SearchField(
 ) {
     val colours = searchTokenColours()
 
-    // Same pill as the Latest/Popular switch and the page bar, so the three read
-    // as one family of controls rather than three different rounded rectangles.
+    // One pill, sized by its content.
+    //
+    // An earlier version pinned the row to a 48dp minimum and then added vertical
+    // padding inside the field on top of it, so the text was laid out in a box
+    // taller than the space the pill actually reserved and the bottom of the
+    // glyphs was clipped. Letting the content decide the height removes the
+    // conflict: the pill is a circle around whatever the row ends up being.
     FloatingPill(modifier = modifier.fillMaxWidth()) {
         Row(
-            // Sized to the same 48dp touch target the home screen's switch uses,
-            // so the two pills have the same thickness. A thinner row made
-            // CircleShape read as a plain rounded rectangle -- at small heights
-            // the difference between a capsule and a 20dp corner is invisible.
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -70,18 +72,20 @@ fun SearchField(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                    // Vertical padding only, and modest: it sets the pill's height,
+                    // so it is the one number that decides how round the capsule
+                    // looks.
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
-                // The decoration box supplies the placeholder, because
-                // BasicTextField has no built-in one.
                 decorationBox = { inner ->
                     if (value.text.isEmpty()) {
                         Text(
@@ -93,13 +97,9 @@ fun SearchField(
                     }
                     inner()
                 },
-                // Rebuilt from the tokens rather than from the raw string, so the
-                // colouring cannot drift out of sync with what the parser saw.
-                visualTransformation = SearchHighlightTransformation(
-                    tokens = tokens,
-                    colours = colours,
-                ),
+                visualTransformation = SearchHighlightTransformation(tokens, colours),
             )
+
             if (value.text.isNotEmpty()) {
                 IconButton(onClick = onClear) {
                     Icon(
@@ -115,13 +115,13 @@ fun SearchField(
 
 /** Colours assigned to each token kind. */
 data class SearchTokenColours(
-    val keyword: androidx.compose.ui.graphics.Color,
-    val phrase: androidx.compose.ui.graphics.Color,
-    val filter: androidx.compose.ui.graphics.Color,
-    val numeric: androidx.compose.ui.graphics.Color,
-    val date: androidx.compose.ui.graphics.Color,
-    val negated: androidx.compose.ui.graphics.Color,
-    val invalid: androidx.compose.ui.graphics.Color,
+    val keyword: Color,
+    val phrase: Color,
+    val filter: Color,
+    val numeric: Color,
+    val date: Color,
+    val negated: Color,
+    val invalid: Color,
 )
 
 @Composable
@@ -131,8 +131,8 @@ fun searchTokenColours(): SearchTokenColours {
         keyword = scheme.onSurface,
         phrase = scheme.primary,
         filter = scheme.tertiary,
-        // Numeric and date both come from the server as comparisons, so they
-        // share a hue; keeping them distinct from filter tokens is what matters.
+        // Numeric and date both come from the server as comparisons, so they share
+        // a hue; keeping them distinct from filter tokens is what matters.
         numeric = scheme.secondary,
         date = scheme.secondary,
         negated = scheme.error,
@@ -151,10 +151,7 @@ fun searchTokenColours(): SearchTokenColours {
  */
 fun colourFor(token: SearchToken, colours: SearchTokenColours): SpanStyle {
     if (token.validity is TokenValidity.Invalid) {
-        return SpanStyle(
-            color = colours.invalid,
-            textDecoration = TextDecoration.Underline,
-        )
+        return SpanStyle(color = colours.invalid, textDecoration = TextDecoration.Underline)
     }
     val base = when (token.kind) {
         SearchTokenKind.Keyword -> colours.keyword
@@ -163,31 +160,22 @@ fun colourFor(token: SearchToken, colours: SearchTokenColours): SpanStyle {
         SearchTokenKind.NumericFilter -> colours.numeric
         SearchTokenKind.DateFilter -> colours.date
     }
-    return if (token.negated) {
-        SpanStyle(color = colours.negated)
-    } else {
-        SpanStyle(color = base)
-    }
+    return if (token.negated) SpanStyle(color = colours.negated) else SpanStyle(color = base)
 }
 
 /** Human-readable explanation of a syntax problem. */
 fun messageFor(error: com.example.nhentai.domain.search.TokenError): String = when (error) {
-    com.example.nhentai.domain.search.TokenError.UnclosedQuote ->
-        "Missing closing quote"
-    com.example.nhentai.domain.search.TokenError.EmptyPhrase ->
-        "Empty phrase"
-    com.example.nhentai.domain.search.TokenError.MissingValue ->
-        "Missing value after the colon"
-    com.example.nhentai.domain.search.TokenError.NotANumber ->
-        "Expected a number"
-    com.example.nhentai.domain.search.TokenError.BadDateUnit ->
-        "Date unit must be d, w, m or y"
+    com.example.nhentai.domain.search.TokenError.UnclosedQuote -> "Missing closing quote"
+    com.example.nhentai.domain.search.TokenError.EmptyPhrase -> "Empty phrase"
+    com.example.nhentai.domain.search.TokenError.MissingValue -> "Missing value after the colon"
+    com.example.nhentai.domain.search.TokenError.NotANumber -> "Expected a number"
+    com.example.nhentai.domain.search.TokenError.BadDateUnit -> "Date unit must be d, w, m or y"
 }
 
 /**
  * Example queries shown while the field is empty.
  *
- * Each one demonstrates a different part of the grammar, so someone who has never
+ * Each demonstrates a different part of the grammar, so someone who has never
  * read the documentation can discover the language by tapping.
  */
 val SearchExamples: List<Pair<String, String>> = listOf(
@@ -247,8 +235,8 @@ fun buildHighlightedQuery(
 ): AnnotatedString = buildAnnotatedString {
     append(text)
     tokens.forEach { token ->
-        // Guard against a stale token list outliving an edit: applying a range
-        // past the end would throw.
+        // Guard against a stale token list outliving an edit: applying a range past
+        // the end would throw.
         if (token.range.first < 0 || token.range.last >= text.length) return@forEach
         addStyle(colourFor(token, colours), token.range.first, token.range.last + 1)
     }
@@ -258,13 +246,10 @@ fun buildHighlightedQuery(
 private class SearchHighlightTransformation(
     private val tokens: List<SearchToken>,
     private val colours: SearchTokenColours,
-) : androidx.compose.ui.text.input.VisualTransformation {
+) : VisualTransformation {
 
-    override fun filter(text: AnnotatedString): androidx.compose.ui.text.input.TransformedText {
+    override fun filter(text: AnnotatedString): TransformedText {
         val highlighted = buildHighlightedQuery(text.text, tokens, colours)
-        return androidx.compose.ui.text.input.TransformedText(highlighted, androidx.compose.ui.text.input.OffsetMapping.Identity)
+        return TransformedText(highlighted, OffsetMapping.Identity)
     }
 }
-
-/** Kept for callers that want the base text style. */
-internal val SearchFieldTextStyle: TextStyle = TextStyle(fontFamily = FontFamily.Monospace)
