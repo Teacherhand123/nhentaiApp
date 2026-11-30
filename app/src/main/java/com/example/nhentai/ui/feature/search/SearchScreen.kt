@@ -123,8 +123,9 @@ fun SearchRoute(
     // position. A `LaunchedEffect` restarts when this composable re-enters the
     // composition -- which is exactly what happens on the way back -- and although
     // neither key had changed, the reset ran anyway.
-    var resetForQuery by rememberSaveable { mutableStateOf<String?>(null) }
-    var resetForSort by rememberSaveable { mutableStateOf<GallerySortOrder?>(null) }
+    // Seeded with the state starts at, not a sentinel: see the same note on Home.
+    var resetForQuery by rememberSaveable { mutableStateOf(uiState.activeQuery) }
+    var resetForSort by rememberSaveable { mutableStateOf(uiState.activeSort) }
 
     LaunchedEffect(uiState.activeQuery, uiState.activeSort) {
         if (resetForQuery == uiState.activeQuery && resetForSort == uiState.activeSort) {

@@ -129,8 +129,11 @@ fun HomeRoute(
     // and although neither `currentPage` nor `selectedTab` had changed, the call
     // still happened and undid the restored scroll position. Recording the pair
     // makes the first pass after a return a no-op.
-    var resetForPage by rememberSaveable { mutableStateOf(-1) }
-    var resetForTab by rememberSaveable { mutableStateOf<HomeTab?>(null) }
+    // Seeded with the state starts at, not a sentinel: a sentinel made the first
+    // pass differ from it, so opening the screen reset an already-top list and
+    // held the scroll lock for two frames doing it.
+    var resetForPage by rememberSaveable { mutableStateOf(uiState.currentPage) }
+    var resetForTab by rememberSaveable { mutableStateOf(uiState.selectedTab) }
 
     LaunchedEffect(uiState.currentPage, uiState.selectedTab) {
         if (resetForPage == uiState.currentPage && resetForTab == uiState.selectedTab) {

@@ -114,9 +114,12 @@ fun FavoritesRoute(
     // A page change starts at the top without moving the chrome: a programmatic
     // jump is still a scroll and would otherwise slide the bar out on every turn.
     //
-    // Guarded so returning from a gallery does not undo the restored scroll
-    // position -- see the same guard on Home.
-    var resetForPage by rememberSaveable { mutableStateOf(-1) }
+    // Seeded with the page state starts at rather than a sentinel. A sentinel made
+    // the very first pass differ from it, so entering the screen ran a
+    // `scrollToItem(0)` on an already-top list and held the scroll lock for two
+    // frames doing it -- the first drag after opening the tab was swallowed.
+    var resetForPage by rememberSaveable { mutableStateOf(uiState.currentPage) }
+
     LaunchedEffect(uiState.currentPage) {
         if (resetForPage == uiState.currentPage) return@LaunchedEffect
         resetForPage = uiState.currentPage
