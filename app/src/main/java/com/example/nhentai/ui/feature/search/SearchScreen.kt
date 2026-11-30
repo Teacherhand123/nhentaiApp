@@ -18,11 +18,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -220,15 +221,15 @@ private fun SearchContent(
             }
         }
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                // The header floats over this, so everything inside it has to start
-                // below the header's current position. Scaling by the chrome
-                // fraction means the content rises as the header slides away
-                // instead of jumping once it has gone.
-                .padding(top = headerHeight * chromeFraction),
-        ) {
+        // No layout padding driven by chromeFraction here.
+        //
+        // An earlier version put `headerHeight * chromeFraction` on this Box. That
+        // value changes on every scroll frame, so the grid was being remeasured
+        // continuously -- and a scroll container that shrinks while the finger is
+        // down moves the content under it, which is why dragging felt like it was
+        // outrunning the finger. The space is now reserved inside the scroll
+        // container (contentPadding), which does not affect its measurement.
+        Box(Modifier.fillMaxSize()) {
             when {
                 uiState.isEmptyQuery -> {
                     // Nothing searched yet: teach the syntax rather than show an
@@ -296,9 +297,10 @@ private fun SearchContent(
                         contentPadding = PaddingValues(
                             start = 12.dp,
                             end = 12.dp,
-                            // The header's slot is handled by the Box above, which
-                            // applies it once for every state rather than only for
-                            // the grid.
+                            // Reserved inside the scroll container rather than on
+                            // its parent, so the header's space does not change the
+                            // grid's measurement as it animates away.
+                            top = headerHeight,
                             // Leave room for the page bar so the last row is not
                             // hidden behind it.
                             bottom = pagerHeight + 12.dp,
@@ -332,9 +334,13 @@ private fun SearchContent(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .graphicsLayer {
-                            alpha = chromeFraction
-                            // Sliding down with the bottom bar keeps them visually
-                            // attached; the bar hides at the same rate.
+                            // Slid down and out of the way, not faded.
+                            //
+                            // The bottom bar moves down as it hides, so fading the
+                            // page bar in place left a ghost floating over the
+                            // content where the bar used to be. Moving it by its own
+                            // height keeps it attached to the bar, exactly as Home
+                            // does it.
                             translationY = (1f - chromeFraction) *
                                 with(density) { pagerHeight.toPx() }
                         },
@@ -363,19 +369,41 @@ private fun SortRow(
         GallerySortOrder.POPULAR to "All time",
     )
 
-    androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxWidth()) {
-        FloatingPill(modifier = Modifier.fillMaxWidth()) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(options.size) { index ->
-                    val (option, label) = options[index]
-                    FilterChip(
-                        selected = option == selected,
-                        onClick = { onSelect(option) },
-                        label = { Text(label) },
+    FloatingPill(modifier = modifier.fillMaxWidth()) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(options.size) { index ->
+                val (option, label) = options[index]
+                val isSelected = option == selected
+                // Plain text with an underline for the selected one, rather than a
+                // FilterChip. A chip brings its own filled background, so five of
+                // them inside a pill read as pills-within-a-pill and bury the
+                // shared surface. Only the emphasis colour and weight change here,
+                // which keeps the capsule visible as one object.
+                TextButton(
+                    onClick = { onSelect(option) },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = if (isSelected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        textDecoration = if (isSelected) {
+                            androidx.compose.ui.text.style.TextDecoration.Underline
+                        } else {
+                            null
+                        },
                     )
                 }
             }
