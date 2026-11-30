@@ -41,6 +41,7 @@ import com.example.nhentai.ui.common.PlaceholderScreen
 import com.example.nhentai.ui.common.StatusBarScrim
 import com.example.nhentai.domain.search.toSearchQuery
 import com.example.nhentai.ui.feature.detail.DetailRoute
+import com.example.nhentai.ui.feature.favorites.FavoritesRoute
 import com.example.nhentai.ui.feature.search.SearchRoute
 import com.example.nhentai.ui.feature.settings.SettingsApiKeysRoute
 import com.example.nhentai.ui.feature.settings.SettingsRegisterRoute
@@ -170,7 +171,20 @@ fun NhentaiApp(
                     },
                 )
             }
-            topLevelDestination(Destination.Favorites.route) { PlaceholderScreen("Favorites") }
+            topLevelDestination(Destination.Favorites.route) {
+                FavoritesRoute(
+                    onGalleryClick = { galleryId, bounds ->
+                        sharedTransition.begin(galleryId, bounds)
+                        navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
+                    },
+                    // Signing in lives in Settings, not on this screen: the account
+                    // flow is one implementation and should not be duplicated.
+                    onSignInClick = {
+                        navController.navigate(Destination.SettingsSignIn.route)
+                    },
+                    chrome = chrome,
+                )
+            }
 
             topLevelDestination(Destination.Settings.route) {
                 SettingsRoute(
