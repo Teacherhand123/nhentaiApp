@@ -1,15 +1,12 @@
 package com.example.nhentai.ui.feature.search
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -37,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -51,20 +49,27 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.feature.home.GalleryCard
-import com.example.nhentai.ui.navigation.BottomBarHeight
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
 /**
- * Search screen.
+ * Search screen: query box, sort selector, results grid and a page bar.
  *
- * The screen has two shapes and they behave differently on purpose:
+ * The header floats over the grid rather than occupying a slot above it. That is
+ * what lets the results reach the top of the display when the chrome hides, and
+ * what makes the space between the two pills show the artwork behind them instead
+ * of a solid strip.
  *
- * - **Before a search**, only the query box is shown and the whole page behaves
- *   like a landing screen; there is nothing to scroll, so nothing hides.
- * - **After a search**, the query box and sort row pin to the top and stay there.
- *   Changing the query is the most likely next action, and hiding the field would
- *   mean scrolling back up to reach it. Only the results scroll.
+ * # What makes that safe
+ *
+ * Fitting a floating header to a scrolling list is easy to get wrong, and the
+ * obvious version is wrong in a way that only shows up under a finger. Putting
+ * `padding(top = headerHeight * fraction)` on the grid's *parent* changes the
+ * container's measured height every frame, and a scroll container that resizes
+ * mid-drag moves its content out from under the touch -- the list appears to
+ * outrun the finger. Reserving the same space through the grid's own
+ * `contentPadding` does not participate in measurement at all, which is why Home
+ * does it that way and why this does now too.
  */
 @Composable
 fun SearchRoute(
@@ -76,8 +81,7 @@ fun SearchRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
 
-    // The bottom bar still reacts to the results list: it is what frees the lower
-    // part of the screen for artwork. The header deliberately does not.
+    // Feed scroll deltas into the shared chrome state, exactly as Home does.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
 
@@ -88,6 +92,8 @@ fun SearchRoute(
             gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
         }.collect { (index, offset) ->
             val delta = if (index != lastIndex) {
+                // Measured row height rather than a constant: it changes with the
+                // card ratio and the screen width.
                 val rowHeight = gridState.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == index }
                     ?.size
@@ -105,7 +111,8 @@ fun SearchRoute(
         }
     }
 
-    // A new result set starts at the top, without moving the chrome.
+    // A new result set starts at the top, without moving the chrome: a
+    // programmatic jump is still a scroll and would otherwise slide it out.
     LaunchedEffect(uiState.activeQuery, uiState.activeSort) {
         chrome.holdDuringProgrammaticScroll {
             gridState.scrollToItem(0)
@@ -153,23 +160,57 @@ private fun SearchContent(
         mutableStateOf(TextFieldValue(uiState.query, TextRange(uiState.query.length)))
     }
 
+    val density = LocalDensity.current
+
+    // Measured, not assumed -- the same lesson Home's pill taught.
+    var headerHeight by remember { mutableStateOf(0.dp) }
     var pagerHeight by remember { mutableStateOf(68.dp) }
+
+    // The strip the header sits below. Reserved inside the grid, never applied to
+    // an ancestor, so it does not affect the scroll container's measurement.
+    val statusBarInset = with(density) {
+        WindowInsets.statusBars.getTop(density).toDp()
+    }
 
     // Sorting only means something once there are results to order.
     val showSortRow = uiState.hasSearched && !uiState.hasSyntaxError
 
+    // Once there are results the header stays put.
+    //
+    // The chrome fraction drives the bottom bar, and driving the header from it too
+    // would mean the query box disappears exactly when someone is reading results
+    // and most likely to want to change the query. Before a search the header is
+    // the only thing on screen, so it is left alone there as well; the value that
+    // reaches the header is therefore a constant 1f and only the grid's reserved
+    // space responds to scrolling.
+    val headerVisibility = if (showSortRow) 1f else chromeFraction
+
     Box(modifier = modifier.fillMaxSize()) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Transparent strip behind the status bar and the pills.
-        //
-        // Painted in the page's own background *up to* the status bar only -- not
-        // through it. Everything above stays clear so the scrim drawn at the root
-        // is what shows there, which is what makes the top of this screen match
-        // Home: artwork-free, tinted by the scrim, with the chrome floating on top
-        // rather than sitting on a separate coloured band.
+        // Content fills the whole screen and starts at y=0. The header's space is
+        // reserved inside the grid rather than above it, which is what keeps the
+        // top of the screen showing artwork once the chrome has gone.
+        Results(
+            uiState = uiState,
+            gridState = gridState,
+            onExampleClick = onExampleClick,
+            onRetry = onRetry,
+            onGalleryClick = onGalleryClick,
+            // The header is pinned once there are results, so its space is a
+            // constant too. Before a search it is the only thing on screen and
+            // there is nothing to scroll, so the same constant is correct there.
+            topInset = statusBarInset + headerHeight,
+            bottomInset = pagerHeight,
+        )
+
+        // Header, floating. Never removed from composition: an early return would
+        // make it pop rather than slide.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .onSizeChanged { size ->
+                    val measured = with(density) { size.height.toDp() }
+                    if (measured != headerHeight) headerHeight = measured
+                }
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -203,44 +244,8 @@ private fun SearchContent(
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Results(
-                uiState = uiState,
-                gridState = gridState,
-                onExampleClick = onExampleClick,
-                onRetry = onRetry,
-                onGalleryClick = onGalleryClick,
-                // The bar's own height plus the margin it is anchored by, so the
-                // last row can always be scrolled clear of it.
-                bottomInset = pagerHeight + PAGER_BOTTOM_MARGIN,
-            )
-        }
-    }
-
-    // The page bar stays on screen while the results scroll.
-    //
-    // Its offset comes from the *window* rather than from this Column. The Column
-    // is sized by the Scaffold's content area, and that area grows when the bottom
-    // bar hides -- so anchoring to the Column's bottom made the bar slide down by
-    // the height of the bar that had just disappeared. That is the drift, not the
-    // margin. Measuring from the window keeps it in one place.
-    if (uiState.galleries.isNotEmpty() && !uiState.hasSyntaxError) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                // Only what the gesture handle needs, plus a hair.
-                //
-                // Deliberately not scaled by `navigationBarsPadding` (which reports
-                // the handle's own height, ~29dp, and would push the bar up the
-                // screen) and not offset by the navigation bar either -- the bar is
-                // hidden by the time the user has scrolled, and this control has to
-                // stay where it can be reached.
-                //
-                // The parent Box already stops at the system's bottom inset, so all
-                // that is left is the few pixels of visual gap.
-                .padding(bottom = PAGER_BOTTOM_MARGIN),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
+        // Page bar, anchored to the bottom of the content area.
+        if (uiState.galleries.isNotEmpty() && !uiState.hasSyntaxError) {
             PageBar(
                 currentPage = uiState.currentPage,
                 totalPages = uiState.totalPages,
@@ -250,25 +255,40 @@ private fun SearchContent(
                 onNext = onNext,
                 onLast = onLast,
                 onHeightChanged = { pagerHeight = it },
-                // Almost flush with the handle underneath. Home keeps the default
-                // 12dp because it sits on the navigation bar, not the handle.
-                bottomMargin = 0.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        // Rides with the bottom bar. The bar's own height is not
+                        // added here because the parent already stops at the system
+                        // bottom edge -- adding it would float this up the screen.
+                        translationY = (1f - chromeFraction) * with(density) {
+                            PAGER_TRAVEL.toPx()
+                        }
+                    },
+                // Same margin as Home, so the bar's height and distance from the
+                // bottom edge match between the two screens.
+                bottomMargin = 12.dp,
             )
         }
-    }
     }
 }
 
 /**
- * Gap between the page bar and the gesture handle.
+ * Distance the page bar travels as the bottom bar hides.
  *
- * Counts the surface's own bottom margin (12dp inside [PageBar]) plus the few
- * pixels of visual separation asked for, so the total is what shows on screen
- * rather than what the caller adds on top of an unknown inner padding.
+ * Small on purpose. The bar must stay reachable when the user has scrolled to the
+ * end of the results, which is exactly when the navigation bar is gone.
  */
-private val PAGER_BOTTOM_MARGIN = 4.dp
+private val PAGER_TRAVEL = 12.dp
 
-/** The grid, or whatever stands in for it. */
+/**
+ * The grid, or whatever stands in for it.
+ *
+ * Both insets are applied through the scroll container's own padding, never
+ * through a modifier on an ancestor. That distinction is the whole reason this
+ * screen scrolls smoothly: `contentPadding` is part of the layout the container
+ * computes, whereas padding on the parent changes the container's own size.
+ */
 @Composable
 private fun Results(
     uiState: SearchUiState,
@@ -276,12 +296,16 @@ private fun Results(
     onExampleClick: (String) -> Unit,
     onRetry: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    topInset: Dp,
     bottomInset: Dp,
 ) {
     when {
         uiState.isEmptyQuery -> {
             Column(
-                modifier = Modifier.fillMaxSize().padding(20.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = topInset)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Search syntax", style = MaterialTheme.typography.titleSmall)
@@ -295,23 +319,23 @@ private fun Results(
         }
 
         uiState.hasSyntaxError -> {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "Fix the highlighted term to search.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            CentredMessage("Fix the highlighted term to search.", topInset)
         }
 
         uiState.isLoading -> {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize().padding(top = topInset),
+                contentAlignment = Alignment.Center,
+            ) {
                 CircularProgressIndicator()
             }
         }
 
         uiState.error != null && uiState.galleries.isEmpty() -> {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset),
+                contentAlignment = Alignment.Center,
+            ) {
                 EmptyState(
                     icon = Icons.Outlined.SearchOff,
                     title = "Search failed",
@@ -323,7 +347,10 @@ private fun Results(
         }
 
         uiState.showEmptyResults -> {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset),
+                contentAlignment = Alignment.Center,
+            ) {
                 EmptyState(
                     icon = Icons.Outlined.SearchOff,
                     title = "No results",
@@ -340,7 +367,7 @@ private fun Results(
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
-                    top = 4.dp,
+                    top = topInset,
                     bottom = bottomInset + 12.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -354,6 +381,20 @@ private fun Results(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CentredMessage(text: String, topInset: Dp) {
+    Box(
+        Modifier.fillMaxSize().padding(top = topInset),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
