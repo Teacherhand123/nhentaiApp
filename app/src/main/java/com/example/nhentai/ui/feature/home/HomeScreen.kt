@@ -105,9 +105,20 @@ fun HomeRoute(
     }
 
     // A new page starts at the top of the grid.
+    //
+    // `scrollToItem(0)` is itself a scroll, and the scroll observer above would
+    // report it: the chrome would slide out as the grid jumped back to the top and
+    // then animate back in, which reads as the tab row and bottom bar blinking on
+    // every page change. The grid is also told not to drive the chrome while this
+    // reset happens, and the chrome is set -- not animated -- to match the state
+    // the user was already in.
     LaunchedEffect(uiState.currentPage, uiState.selectedTab) {
-        gridState.scrollToItem(0)
-        chrome.show()
+        // Keeps whatever the user currently had: shown stays shown, hidden stays
+        // hidden. Forcing it visible would contradict the requirement that a page
+        // change must not alter chrome state either way.
+        chrome.holdDuringProgrammaticScroll {
+            gridState.scrollToItem(0)
+        }
     }
 
     LaunchedEffect(viewModel) {
@@ -235,19 +246,13 @@ private fun HomeContent(
                     }
                 }
 
-                if (uiState.isPageLoading) {
-                    item(key = "page-loading", span = { GridItemSpan(maxLineSpan) }) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.padding(4.dp))
-                        }
-                    }
-                }
-
+                // No loading row here.
+                //
+                // `PageBar` already shows a spinner while a page is in flight, and
+                // it is the control the user just pressed -- the feedback belongs
+                // there. A second indicator at the top of the grid also landed
+                // directly under the status bar, so half of it was clipped by the
+                // system inset and it read as a glitch rather than progress.
                 items(
                     items = uiState.galleries,
                     key = { gallery -> gallery.id },

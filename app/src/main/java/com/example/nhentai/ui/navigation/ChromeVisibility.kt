@@ -3,16 +3,17 @@ package com.example.nhentai.ui.navigation
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Tracks how visible the app chrome (bottom bar) should be, driven by scroll.
@@ -41,12 +42,58 @@ class ChromeVisibility {
     private var animation: Job? = null
 
     /**
+     * True while a scroll the app initiated (not the user) is in flight.
+     *
+     * Restoring a list to the top after a page change is still a scroll, and the
+     * list reports it like any other: without this flag the chrome would slide out
+     * as the grid jumped back up and then animate in again, so every page change
+     * made the controls blink.
+     */
+    private var suppressScroll = false
+
+    /**
+     * Runs [block] with scroll reporting muted, then puts the chrome back exactly
+     * where it was.
+     *
+     * The state is captured *before* the block runs, because the block may move the
+     * list and would otherwise leave the chrome at whatever the suppressed scroll
+     * left behind.
+     */
+    suspend fun holdDuringProgrammaticScroll(block: suspend () -> Unit) {
+        val previous = fraction
+        suppressScroll = true
+        animation?.cancel()
+        fraction = previous
+        try {
+            block()
+            // The list reports a programmatic jump on a later frame than the one
+            // `block()` returns on: `scrollToItem` only schedules the move, and
+            // `snapshotFlow` delivers it after the layout pass. Releasing the lock
+            // here would therefore leave the very scroll this guards against still
+            // in flight, and it would be treated as a user scroll -- which is
+            // exactly the "chrome reappears on every page change" bug.
+            //
+            // So the lock is held for a couple of frames past the call instead of
+            // being released immediately. Two frames is enough for the move and
+            // its resulting state emission to land; it is imperceptible, because
+            // the chrome is not supposed to move during this window anyway.
+            repeat(POST_SCROLL_FRAMES) { withFrameNanos { } }
+        } finally {
+            suppressScroll = false
+            // Snap, not animate: the user did not ask to see a transition, and any
+            // movement here would be the blink this exists to prevent.
+            fraction = previous
+        }
+    }
+
+    /**
      * Feeds a scroll delta in pixels.
      *
      * A small accumulator prevents jitter: tiny scrolls (a few px) are ignored,
      * so the bar does not flicker while the user rests a finger on the screen.
      */
     fun onScroll(deltaPx: Float) {
+        if (suppressScroll) return
         if (deltaPx == 0f) return
 
         // Directly mapped to the scroll distance, not gated behind a threshold.
@@ -127,6 +174,15 @@ class ChromeVisibility {
          * is still snappy but long enough to register as motion.
          */
         const val SCROLL_ANIMATION_MS = 280
+
+        /**
+         * Frames to keep the scroll lock held after a programmatic move.
+         *
+         * One frame is where the move is applied; the second is where the list's
+         * state change is observed and reported. Releasing sooner lets that report
+         * through and the chrome reacts to a scroll the user never made.
+         */
+        const val POST_SCROLL_FRAMES = 2
     }
 }
 
