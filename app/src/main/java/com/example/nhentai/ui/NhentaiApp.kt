@@ -39,6 +39,7 @@ import androidx.navigation.navArgument
 import com.example.nhentai.ui.common.PlaceholderScreen
 import com.example.nhentai.ui.common.StatusBarScrim
 import com.example.nhentai.ui.feature.detail.DetailRoute
+import com.example.nhentai.ui.feature.search.SearchRoute
 import com.example.nhentai.ui.feature.settings.SettingsApiKeysRoute
 import com.example.nhentai.ui.feature.settings.SettingsRegisterRoute
 import com.example.nhentai.ui.feature.settings.SettingsRoute
@@ -129,7 +130,14 @@ fun NhentaiApp(
                 )
             }
 
-            topLevelDestination(Destination.Search.route) { PlaceholderScreen("Search") }
+            topLevelDestination(Destination.Search.route) {
+                SearchRoute(
+                    onGalleryClick = { galleryId, bounds ->
+                        sharedTransition.begin(galleryId, bounds)
+                        navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
+                    },
+                )
+            }
             topLevelDestination(Destination.Favorites.route) { PlaceholderScreen("Favorites") }
 
             topLevelDestination(Destination.Settings.route) {
