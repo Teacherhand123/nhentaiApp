@@ -63,6 +63,15 @@ fun PageBar(
      * the moment a Material component's own metrics changed.
      */
     onHeightChanged: (Dp) -> Unit = {},
+    /**
+     * Space below the surface.
+     *
+     * Exposed because the two callers need different amounts: Home sits the pill
+     * directly on the bottom navigation bar, while Search places it against the
+     * gesture handle with the bar hidden. Baking one value in made the bar land at
+     * a different height than either screen asked for.
+     */
+    bottomMargin: Dp = 12.dp,
 ) {
     val density = LocalDensity.current
 
@@ -76,7 +85,7 @@ fun PageBar(
 
     Surface(
         modifier = modifier
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = bottomMargin)
             .onSizeChanged { size ->
                 // `onSizeChanged` fires for the padded node, so the reported height
                 // is the surface plus its margin — exactly what the content must skip.

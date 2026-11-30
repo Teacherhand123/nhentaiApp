@@ -1,5 +1,6 @@
 package com.example.nhentai.ui.feature.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.feature.home.GalleryCard
+import com.example.nhentai.ui.navigation.BottomBarHeight
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
@@ -158,8 +160,13 @@ private fun SearchContent(
 
     Box(modifier = modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Pinned. See the note on [SearchRoute]: changing the query is the likeliest
-        // next action after reading a result, so the field does not move.
+        // Transparent strip behind the status bar and the pills.
+        //
+        // Painted in the page's own background *up to* the status bar only -- not
+        // through it. Everything above stays clear so the scrim drawn at the root
+        // is what shows there, which is what makes the top of this screen match
+        // Home: artwork-free, tinted by the scrim, with the chrome floating on top
+        // rather than sitting on a separate coloured band.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -196,7 +203,7 @@ private fun SearchContent(
             }
         }
 
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             Results(
                 uiState = uiState,
                 gridState = gridState,
@@ -221,11 +228,16 @@ private fun SearchContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                // Both: the system's gesture inset so the bar clears the handle,
-                // and a fixed gap above it. Neither depends on whether the bottom
-                // navigation bar is showing, which is what made the bar drift
-                // downwards as the chrome hid.
-                .navigationBarsPadding()
+                // Only what the gesture handle needs, plus a hair.
+                //
+                // Deliberately not scaled by `navigationBarsPadding` (which reports
+                // the handle's own height, ~29dp, and would push the bar up the
+                // screen) and not offset by the navigation bar either -- the bar is
+                // hidden by the time the user has scrolled, and this control has to
+                // stay where it can be reached.
+                //
+                // The parent Box already stops at the system's bottom inset, so all
+                // that is left is the few pixels of visual gap.
                 .padding(bottom = PAGER_BOTTOM_MARGIN),
             contentAlignment = Alignment.BottomCenter,
         ) {
@@ -238,6 +250,9 @@ private fun SearchContent(
                 onNext = onNext,
                 onLast = onLast,
                 onHeightChanged = { pagerHeight = it },
+                // Almost flush with the handle underneath. Home keeps the default
+                // 12dp because it sits on the navigation bar, not the handle.
+                bottomMargin = 0.dp,
             )
         }
     }
@@ -245,15 +260,13 @@ private fun SearchContent(
 }
 
 /**
- * Gap between the page bar and the bottom edge of the window.
+ * Gap between the page bar and the gesture handle.
  *
- * Large enough to clear the gesture handle on a phone that has one, and fixed
- * rather than derived from the navigation-bar inset: that inset shrinks to zero
- * when the system bar hides, which would move the control at the exact moment the
- * user is reaching for it. A constant keeps it in one place across devices and
- * across the bar's own show/hide cycle.
+ * Counts the surface's own bottom margin (12dp inside [PageBar]) plus the few
+ * pixels of visual separation asked for, so the total is what shows on screen
+ * rather than what the caller adds on top of an unknown inner padding.
  */
-private val PAGER_BOTTOM_MARGIN = 48.dp
+private val PAGER_BOTTOM_MARGIN = 4.dp
 
 /** The grid, or whatever stands in for it. */
 @Composable
