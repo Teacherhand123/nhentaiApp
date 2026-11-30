@@ -2,44 +2,32 @@ package com.example.nhentai.ui.feature.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
-import androidx.paging.PagingData
-import androidx.paging.cachedIn
-import androidx.paging.map
-import com.example.nhentai.data.mapper.toDomain
-import com.example.nhentai.data.remote.NhentaiApi
-import com.example.nhentai.data.remote.apiCall
-import com.example.nhentai.data.repository.ImageUrlBuilderProvider
-import com.example.nhentai.domain.model.Gallery
+import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.repository.GalleryRepository
 import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.domain.search.SearchQueryParser
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
  * Drives the search screen.
  *
- * The interesting part is that typing must not become one request per keystroke:
- * `/search` allows ten a minute anonymously, so an impatient typist would exhaust
- * the budget before finishing a word. Text is therefore debounced and only
- * re-queried when it actually differs from what produced the current results.
+ * Typing must not become one request per keystroke: `/search` allows ten a minute
+ * anonymously, so an impatient typist would exhaust the budget before finishing a
+ * word. Input is therefore turned into a request only after [DEBOUNCE_MILLIS] of
+ * quiet, and only when it differs from what produced the current results.
+ *
+ * Results are paged explicitly rather than through Paging 3. The endpoint is
+ * offset-paged, so an endless list would shift the window between requests and
+ * duplicate entries -- and a page bar needs a page count, which Paging does not
+ * model.
  */
 @HiltViewModel
 class SearchViewModel @Inject constructor(
@@ -49,84 +37,95 @@ class SearchViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
-    /** Text after parsing and debouncing; this is what the pager follows. */
-    private val submitted = MutableStateFlow(Submitted(query = "", sort = GallerySortOrder.DATE))
+    /** The debounce timer for the current edit; cancelled on every keystroke. */
+    private var debounceJob: Job? = null
+
+    /** The in-flight page load, cancelled when the query changes under it. */
+    private var loadJob: Job? = null
 
     /**
-     * Results for the current submission.
+     * Called on every keystroke.
      *
-     * `flatMapLatest` cancels the previous paging source when the query changes,
-     * which is what stops a slow request for an abandoned query from overwriting
-     * results for the current one.
+     * Parsing happens immediately -- highlighting must track typing -- but the
+     * request waits for the debounce.
      */
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val results: Flow<PagingData<Gallery>> = submitted
-        .debounce(DEBOUNCE_MILLIS)
-        .distinctUntilChanged()
-        .flatMapLatest { current ->
-            if (current.query.isBlank()) {
-                flowOf(PagingData.empty())
-            } else {
-                Pager(
-                    config = PagingConfig(
-                        pageSize = PAGE_SIZE,
-                        // One screen ahead: search results are read by scrolling
-                        // past them, not jumped through, and each prefetched page
-                        // costs one of ten requests a minute.
-                        prefetchDistance = PAGE_SIZE,
-                        enablePlaceholders = false,
-                        initialLoadSize = PAGE_SIZE,
-                    ),
-                    pagingSourceFactory = {
-                        SearchPagingSource(
-                            fetch = { page ->
-                                // The search endpoint has no per_page parameter, so
-                                // the page size is whatever the server decides;
-                                // PagingConfig only controls how often we ask.
-                                galleryRepository.search(
-                                    query = current.query,
-                                    sort = current.sort,
-                                    page = page,
-                                )
-                            },
-                        )
-                    },
-                ).flow
-            }
-        }
-        .cachedIn(viewModelScope)
-
-    /** Called on every keystroke. */
     fun onQueryChange(raw: String) {
         val parsed = SearchQueryParser.parse(raw)
-        _uiState.update { state ->
-            state.copy(
-                query = raw,
-                parsed = parsed,
-                // A query with a syntax error is not sent: it would return
-                // nothing and the user would think the search simply had no
-                // matches, rather than that the term was malformed.
-                hasSearched = state.hasSearched,
-            )
+        _uiState.update { it.copy(query = raw, parsed = parsed) }
+
+        debounceJob?.cancel()
+
+        if (raw.isBlank()) {
+            // Clearing the field is a deliberate act; drop straight back to the
+            // syntax hints rather than leaving stale results behind.
+            loadJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    activeQuery = "",
+                    galleries = emptyList(),
+                    currentPage = 1,
+                    totalPages = 1,
+                    isLoading = false,
+                    isPageLoading = false,
+                    error = null,
+                    hasSearched = false,
+                )
+            }
+            return
         }
 
-        if (!parsed.isValid) return
-        submitted.value = submitted.value.copy(query = raw.trim())
-        _uiState.update { it.copy(activeQuery = raw.trim(), hasSearched = raw.isNotBlank()) }
+        // A malformed query is not sent: it would return nothing and the user
+        // would read that as "no matches" rather than "the term is wrong".
+        if (!parsed.isValid) {
+            loadJob?.cancel()
+            _uiState.update { it.copy(isLoading = false, isPageLoading = false) }
+            return
+        }
+
+        debounceJob = viewModelScope.launch {
+            delay(DEBOUNCE_MILLIS)
+            // Retyping the same query must not spend another request.
+            if (raw.trim() == _uiState.value.activeQuery &&
+                _uiState.value.galleries.isNotEmpty()
+            ) {
+                return@launch
+            }
+            load(page = 1, query = raw.trim(), sort = _uiState.value.sort)
+        }
     }
 
     fun onSortChange(sort: GallerySortOrder) {
         if (sort == _uiState.value.sort) return
         _uiState.update { it.copy(sort = sort) }
-        submitted.value = submitted.value.copy(sort = sort)
+
+        val current = _uiState.value
+        // Changing the order only makes sense once there is a query to reorder.
+        if (current.activeQuery.isNotBlank()) {
+            load(page = 1, query = current.activeQuery, sort = sort)
+        }
     }
 
-    /**
-     * Applies one of the syntax hints.
-     *
-     * Appends rather than replaces, so a hint is useful partway through a query
-     * instead of only at the start.
-     */
+    fun goToFirstPage() = goToPage(1)
+    fun goToPreviousPage() = goToPage(_uiState.value.currentPage - 1)
+    fun goToNextPage() = goToPage(_uiState.value.currentPage + 1)
+    fun goToLastPage() = goToPage(_uiState.value.totalPages)
+
+    private fun goToPage(page: Int) {
+        val state = _uiState.value
+        if (state.isPageLoading || page < 1 || page > state.totalPages) return
+        if (page == state.currentPage) return
+        if (state.activeQuery.isBlank()) return
+        load(page = page, query = state.activeQuery, sort = state.sort)
+    }
+
+    /** Retries whatever failed last. */
+    fun retry() {
+        val state = _uiState.value
+        if (state.activeQuery.isBlank()) return
+        load(page = state.currentPage, query = state.activeQuery, sort = state.sort)
+    }
+
+    /** Applies one of the syntax hints, appending to whatever is already there. */
     fun applyExample(example: String) {
         val current = _uiState.value.query
         val next = when {
@@ -139,20 +138,64 @@ class SearchViewModel @Inject constructor(
 
     fun clear() = onQueryChange("")
 
-    private data class Submitted(val query: String, val sort: GallerySortOrder)
+    /**
+     * Fetches one page.
+     *
+     * Cancels any request still in flight so a slow answer for an abandoned query
+     * cannot land on top of the current one -- which would show results that do
+     * not match the text in the field.
+     */
+    private fun load(page: Int, query: String, sort: GallerySortOrder) {
+        loadJob?.cancel()
+
+        // Distinguishes the first load of a query from a page jump: the first has
+        // nothing to show and wants a spinner, the second keeps the old page
+        // visible and only spins in the page bar.
+        val isPageJump = _uiState.value.galleries.isNotEmpty() && page != 1
+        _uiState.update {
+            it.copy(
+                isLoading = !isPageJump,
+                isPageLoading = isPageJump,
+                error = null,
+                activeQuery = query,
+                activeSort = sort,
+            )
+        }
+
+        loadJob = viewModelScope.launch {
+            galleryRepository.search(query = query, sort = sort, page = page).fold(
+                onSuccess = { paged ->
+                    _uiState.update {
+                        it.copy(
+                            galleries = paged.items,
+                            currentPage = page,
+                            totalPages = paged.totalPages.coerceAtLeast(1),
+                            isLoading = false,
+                            isPageLoading = false,
+                            hasSearched = true,
+                            error = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isPageLoading = false,
+                            hasSearched = true,
+                            error = error as? ApiException ?: ApiException.Unknown(error),
+                        )
+                    }
+                },
+            )
+        }
+    }
 
     private companion object {
         /**
          * Long enough that a fast typist is not re-queried mid-word, short enough
-         * that the results feel like they follow the input.
+         * that results feel like they follow the input.
          */
         const val DEBOUNCE_MILLIS = 400L
-
-        /**
-         * 25 is the server default and divides evenly into the page numbering;
-         * asking for more would not reduce the number of requests, only the
-         * number of pages the user can reach.
-         */
-        const val PAGE_SIZE = 25
     }
 }

@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -21,50 +24,102 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.LoadState
-import androidx.paging.compose.collectAsLazyPagingItems
-import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.ui.component.EmptyState
+import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.feature.home.GalleryCard
+import com.example.nhentai.ui.navigation.ChromeVisibility
+import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
 /**
- * Search screen: a query box with syntax awareness, a sort selector, and a grid
- * of results.
+ * Search screen: query box, sort selector, results grid and a page bar.
  *
- * The layout is deliberately the same two-column grid as Home, reusing
- * [GalleryCard], so results look like the rest of the app rather than a separate
- * list style.
+ * The chrome behaves like Home's: scrolling down slides the search field and sort
+ * row up and out while the bottom bar drops away; scrolling back up brings both
+ * back along the same path. Both are driven by the shared [ChromeVisibility]
+ * fraction, so the motion matches the rest of the app instead of being a second,
+ * slightly different animation.
  */
 @Composable
 fun SearchRoute(
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
     modifier: Modifier = Modifier,
+    chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val results = viewModel.results.collectAsLazyPagingItems()
+    val gridState = rememberLazyGridState()
+
+    // Feed scroll deltas into the shared chrome state, exactly as Home does.
+    LaunchedEffect(gridState) {
+        chrome.attachScope(this)
+
+        var lastOffset = gridState.firstVisibleItemScrollOffset
+        var lastIndex = gridState.firstVisibleItemIndex
+
+        snapshotFlow {
+            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            val delta = if (index != lastIndex) {
+                // Measured row height rather than a constant: it changes with the
+                // card ratio and the screen width.
+                val rowHeight = gridState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == index }
+                    ?.size
+                    ?.height
+                    ?.toFloat()
+                    ?: gridState.layoutInfo.viewportSize.height.toFloat()
+
+                (index - lastIndex) * rowHeight
+            } else {
+                (offset - lastOffset).toFloat()
+            }
+            lastIndex = index
+            lastOffset = offset
+            chrome.onScroll(delta)
+        }
+    }
+
+    // A new result set starts at the top; without this the grid stays scrolled
+    // where the previous query left it, with the new first page above the fold.
+    LaunchedEffect(uiState.activeQuery, uiState.activeSort) {
+        chrome.holdDuringProgrammaticScroll {
+            gridState.scrollToItem(0)
+        }
+    }
 
     SearchContent(
         uiState = uiState,
-        results = results,
         onQueryChange = viewModel::onQueryChange,
         onSortChange = viewModel::onSortChange,
         onExampleClick = viewModel::applyExample,
         onClear = viewModel::clear,
+        onFirst = viewModel::goToFirstPage,
+        onPrevious = viewModel::goToPreviousPage,
+        onNext = viewModel::goToNextPage,
+        onLast = viewModel::goToLastPage,
+        onRetry = viewModel::retry,
         onGalleryClick = onGalleryClick,
-        onRetry = { results.retry() },
+        gridState = gridState,
+        chromeFraction = chrome.fraction,
         modifier = modifier,
     )
 }
@@ -72,75 +127,105 @@ fun SearchRoute(
 @Composable
 private fun SearchContent(
     uiState: SearchUiState,
-    results: androidx.paging.compose.LazyPagingItems<Gallery>,
     onQueryChange: (String) -> Unit,
     onSortChange: (GallerySortOrder) -> Unit,
     onExampleClick: (String) -> Unit,
     onClear: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onFirst: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onLast: () -> Unit,
     onRetry: () -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    gridState: LazyGridState,
+    chromeFraction: Float,
     modifier: Modifier = Modifier,
 ) {
-    // The field owns its own selection/cursor state, but the text lives in the
-    // ViewModel so the parser and the field can never disagree.
+    // The field owns cursor and selection; the text also lives in the ViewModel so
+    // highlighting and the request can never disagree with what is shown.
     var fieldValue by remember(uiState.query) {
-        mutableStateOf(
-            TextFieldValue(
-                text = uiState.query,
-                selection = androidx.compose.ui.text.TextRange(uiState.query.length),
-            ),
-        )
+        mutableStateOf(TextFieldValue(uiState.query, TextRange(uiState.query.length)))
     }
 
-    val gridState = rememberLazyGridState()
+    val density = LocalDensity.current
+    // Measured, not assumed -- the same lesson the home screen's pill taught.
+    var headerHeight by remember { mutableStateOf(96.dp) }
+    var pagerHeight by remember { mutableStateOf(68.dp) }
 
-    Column(modifier = modifier.fillMaxSize().statusBarsPadding()) {
-        SearchField(
-            value = fieldValue,
-            onValueChange = { newValue ->
-                fieldValue = newValue
-                onQueryChange(newValue.text)
-            },
-            tokens = uiState.parsed.tokens,
-            onClear = {
-                fieldValue = TextFieldValue("")
-                onClear()
-            },
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
+    // How far up the header travels when fully hidden. Its own height plus the
+    // status bar inset it sits below, so it clears the top edge completely.
+    val statusBarInset = with(density) {
+        WindowInsets.statusBars.getTop(density).toDp()
+    }
+    val headerOffset = with(density) { (headerHeight + statusBarInset).toPx() }
 
-        // Syntax problems are stated in words, not just by colour: the underline
-        // in the field says "something is wrong here", this says what.
-        uiState.parsed.errors.firstOrNull()?.let { error ->
-            Text(
-                messageFor(error),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-            )
+    Column(modifier = modifier.fillMaxSize()) {
+        // The header scrolls away as one piece: the field, its error line and the
+        // sort row are a single control surface, so they move together.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                // Measured here, in the same node that is translated, so the slide
+                // distance always matches what is actually on screen.
+                .onSizeChanged { size ->
+                    val measured = with(density) { size.height.toDp() }
+                    if (measured != headerHeight) headerHeight = measured
+                }
+                .graphicsLayer {
+                    alpha = chromeFraction
+                    translationY = -(1f - chromeFraction) * headerOffset
+                },
+        ) {
+            Column(
+                modifier = Modifier
+                    // Applied here rather than on the parent so the layer can be
+                    // translated above y=0 without the inset being clipped.
+                    .windowInsetsPadding(WindowInsets.statusBars),
+            ) {
+                SearchField(
+                    value = fieldValue,
+                    onValueChange = { newValue ->
+                        fieldValue = newValue
+                        onQueryChange(newValue.text)
+                    },
+                    tokens = uiState.parsed.tokens,
+                    onClear = {
+                        fieldValue = TextFieldValue("")
+                        onClear()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+
+                // The underline in the field says "something here is wrong"; this
+                // says what. Colour alone would not survive greyscale.
+                uiState.parsed.errors.firstOrNull()?.let { error ->
+                    Text(
+                        messageFor(error),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                    )
+                }
+
+                SortRow(
+                    selected = uiState.sort,
+                    onSelect = onSortChange,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                HorizontalDivider(Modifier.padding(top = 4.dp))
+            }
         }
-
-        SortRow(
-            selected = uiState.sort,
-            onSelect = onSortChange,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-
-        HorizontalDivider(Modifier.padding(top = 4.dp))
 
         Box(Modifier.weight(1f)) {
             when {
                 uiState.isEmptyQuery -> {
-                    // Nothing searched yet: teach the syntax instead of showing an
+                    // Nothing searched yet: teach the syntax rather than show an
                     // empty grid.
                     Column(
                         modifier = Modifier.fillMaxSize().padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            "Search syntax",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
+                        Text("Search syntax", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "Tap an example to add it to the query.",
                             style = MaterialTheme.typography.bodySmall,
@@ -160,32 +245,32 @@ private fun SearchContent(
                     }
                 }
 
-                results.loadState.refresh is LoadState.Loading -> {
+                uiState.isLoading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 }
 
-                results.loadState.refresh is LoadState.Error -> {
+                uiState.error != null && uiState.galleries.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         EmptyState(
                             icon = Icons.Outlined.SearchOff,
                             title = "Search failed",
-                            description = "Check your connection and try again.",
+                            description = uiState.error.message,
                             actionLabel = "Retry",
                             onAction = onRetry,
                         )
                     }
                 }
 
-                results.itemCount == 0 -> {
+                uiState.showEmptyResults -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         EmptyState(
                             icon = Icons.Outlined.SearchOff,
                             title = "No results",
-                            // Naming the query matters: results lag the text field
-                            // by the debounce interval, so without this the message
-                            // can look like it refers to something else.
+                            // Naming the query matters: results lag the field by
+                            // the debounce interval, so without it the message can
+                            // look like it refers to something else.
                             description = "Nothing matched \"${uiState.activeQuery}\".",
                         )
                     }
@@ -196,37 +281,49 @@ private fun SearchContent(
                         columns = GridCells.Fixed(2),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            // Leave room for the page bar so the last row is not
+                            // hidden behind it.
+                            bottom = pagerHeight + 12.dp,
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(
-                            count = results.itemCount,
-                            key = { index -> results.peek(index)?.id ?: index },
-                        ) { index ->
-                            val gallery = results[index]
-                            if (gallery != null) {
-                                GalleryCard(
-                                    gallery = gallery,
-                                    onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
-                                )
-                            }
-                        }
-
-                        // Appending more results is reported inline rather than
-                        // replacing the grid, so the user keeps their place.
-                        if (results.loadState.append is LoadState.Loading) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator(Modifier.padding(4.dp))
-                                }
-                            }
+                        items(uiState.galleries, key = { it.id }) { gallery ->
+                            GalleryCard(
+                                gallery = gallery,
+                                onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
+                            )
                         }
                     }
                 }
+            }
+
+            // Page bar, laid out over the content exactly as Home does it: it rides
+            // down with the bottom bar, so it stays reachable in one tap whether
+            // the chrome is showing or not.
+            if (uiState.galleries.isNotEmpty() && !uiState.hasSyntaxError) {
+                PageBar(
+                    currentPage = uiState.currentPage,
+                    totalPages = uiState.totalPages,
+                    isLoading = uiState.isPageLoading,
+                    onFirst = onFirst,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onLast = onLast,
+                    onHeightChanged = { pagerHeight = it },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            alpha = chromeFraction
+                            // Sliding down with the bottom bar keeps them visually
+                            // attached; the bar hides at the same rate.
+                            translationY = (1f - chromeFraction) *
+                                with(density) { pagerHeight.toPx() }
+                        },
+                )
             }
         }
     }
@@ -235,8 +332,7 @@ private fun SearchContent(
 /**
  * Sort selector.
  *
- * A row of filter chips rather than a dropdown: there are five options, they fit,
- * and one tap beats two.
+ * Filter chips rather than a dropdown: five options fit, and one tap beats two.
  */
 @Composable
 private fun SortRow(
@@ -252,7 +348,7 @@ private fun SortRow(
         GallerySortOrder.POPULAR to "All time",
     )
 
-    androidx.compose.foundation.lazy.LazyRow(
+    LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -136,6 +136,10 @@ fun NhentaiApp(
                         sharedTransition.begin(galleryId, bounds)
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
                     },
+                    // The same instance the bottom bar reads, so scrolling search
+                    // moves the bar as well as the header. A private instance would
+                    // animate the header while leaving the bar in place.
+                    chrome = chrome,
                 )
             }
             topLevelDestination(Destination.Favorites.route) { PlaceholderScreen("Favorites") }

@@ -48,6 +48,7 @@ import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
+import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
@@ -287,7 +288,9 @@ private fun HomeContent(
             // part of the screen for content while keeping the controls reachable
             // in one tap either way.
             PageBar(
-                state = uiState,
+                currentPage = uiState.currentPage,
+                totalPages = uiState.totalPages,
+                isLoading = uiState.isPageLoading,
                 onFirst = onFirst,
                 onPrevious = onPrevious,
                 onNext = onNext,

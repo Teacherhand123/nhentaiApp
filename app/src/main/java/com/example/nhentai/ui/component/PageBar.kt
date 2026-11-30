@@ -1,4 +1,4 @@
-package com.example.nhentai.ui.feature.home
+package com.example.nhentai.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,18 +33,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Floating page navigator.
+ * Floating page navigator, shared by any screen that pages explicitly.
  *
  * Kept on screen at all times rather than appended to the end of the grid: a page
- * holds 60 galleries, so reaching the bottom just to change page would mean a lot
- * of scrolling for a trivial action.
+ * holds dozens of galleries, so reaching the bottom just to change page would mean
+ * a lot of scrolling for a trivial action.
+ *
+ * Takes plain values rather than a screen's state object so Home and Search can
+ * both use it without either owning the shape of the other's UI state.
  *
  * All four buttons stay visible and are disabled when not applicable, so the
  * control never changes width or shifts the page label around.
  */
 @Composable
 fun PageBar(
-    state: HomeUiState,
+    currentPage: Int,
+    totalPages: Int,
+    isLoading: Boolean,
     onFirst: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -53,20 +58,28 @@ fun PageBar(
     /**
      * Reports the bar's full vertical footprint, including its own bottom margin.
      *
-     * The grid needs this to reserve space so the last row is not hidden behind
-     * the bar. Measuring beats a shared constant: the pill above learned that the
-     * hard way when `SegmentedButton` changed height and the constant went stale.
+     * The content needs this to reserve space so the last row is not hidden behind
+     * the bar. Measuring beats a shared constant: a hard-coded height went stale
+     * the moment a Material component's own metrics changed.
      */
     onHeightChanged: (Dp) -> Unit = {},
 ) {
     val density = LocalDensity.current
+
+    // A page change in flight is not "can go anywhere": every button is disabled
+    // until the new page arrives, which also stops a double tap spending two
+    // requests on the same page.
+    val canGoFirst = currentPage > 1 && !isLoading
+    val canGoPrevious = currentPage > 1 && !isLoading
+    val canGoNext = currentPage < totalPages && !isLoading
+    val canGoLast = currentPage < totalPages && !isLoading
 
     Surface(
         modifier = modifier
             .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
             .onSizeChanged { size ->
                 // `onSizeChanged` fires for the padded node, so the reported height
-                // is the surface plus its margin — exactly what the grid must skip.
+                // is the surface plus its margin — exactly what the content must skip.
                 onHeightChanged(with(density) { size.height.toDp() })
             },
         shape = RoundedCornerShape(28.dp),
@@ -85,30 +98,32 @@ fun PageBar(
             PageButton(
                 icon = Icons.Filled.FirstPage,
                 label = "First page",
-                enabled = state.canGoFirst,
+                enabled = canGoFirst,
                 onClick = onFirst,
             )
-
             PageButton(
                 icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                 label = "Previous page",
-                enabled = state.canGoPrevious,
+                enabled = canGoPrevious,
                 onClick = onPrevious,
             )
 
-            PageIndicator(state = state)
+            PageIndicator(
+                currentPage = currentPage,
+                totalPages = totalPages,
+                isLoading = isLoading,
+            )
 
             PageButton(
                 icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 label = "Next page",
-                enabled = state.canGoNext,
+                enabled = canGoNext,
                 onClick = onNext,
             )
-
             PageButton(
                 icon = Icons.Filled.LastPage,
                 label = "Last page",
-                enabled = state.canGoLast,
+                enabled = canGoLast,
                 onClick = onLast,
             )
         }
@@ -116,8 +131,12 @@ fun PageBar(
 }
 
 @Composable
-private fun PageIndicator(state: HomeUiState) {
-    if (state.isPageLoading) {
+private fun PageIndicator(
+    currentPage: Int,
+    totalPages: Int,
+    isLoading: Boolean,
+) {
+    if (isLoading) {
         CircularProgressIndicator(
             modifier = Modifier.size(20.dp),
             strokeWidth = 2.dp,
@@ -126,14 +145,14 @@ private fun PageIndicator(state: HomeUiState) {
     }
 
     Text(
-        text = state.pageLabel,
+        text = "$currentPage / $totalPages",
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .semantics { contentDescription = "Page ${state.currentPage} of ${state.totalPages}" },
+            .semantics { contentDescription = "Page $currentPage of $totalPages" },
     )
 }
 
