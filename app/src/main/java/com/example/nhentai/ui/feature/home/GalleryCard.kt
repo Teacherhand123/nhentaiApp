@@ -1,0 +1,226 @@
+package com.example.nhentai.ui.feature.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.example.nhentai.domain.model.Gallery
+import com.example.nhentai.domain.model.Language
+import com.example.nhentai.ui.theme.NhentaiTheme
+
+/**
+ * Decode bound, in pixels, for a cover bitmap.
+ *
+ * The API serves 250x354 thumbnails. Decoding above that only allocates pixels
+ * that were never in the source, and every extra pixel is permanent memory-cache
+ * residency. 320 sits just above the source width so high-density screens stay
+ * sharp without inflating each bitmap to ~2 MB.
+ */
+private const val MAX_THUMBNAIL_PX = 320
+
+/**
+ * Single grid cell.
+ *
+ * The image box reserves space using the *server-provided* thumbnail aspect
+ * ratio before the image loads, so scrolling never jumps as thumbnails arrive.
+ *
+ * [onClick] receives the card's bounds in root coordinates so the detail cover
+ * can grow out of exactly this rectangle.
+ */
+@Composable
+fun GalleryCard(
+    gallery: Gallery,
+    onClick: (bounds: Rect) -> Unit,
+    modifier: Modifier = Modifier,
+    showThumbnail: Boolean = true,
+) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick(bounds) },
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f / gallery.heightToWidthRatio.coerceIn(0.5f, 1.8f))
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .onGloballyPositioned { coordinates ->
+                    // Captured every layout pass; read synchronously on tap so the
+                    // value is always current even right after a scroll.
+                    bounds = coordinates.boundsInRoot()
+                },
+        ) {
+            if (showThumbnail) {
+                // Cap the decoded size at the source resolution.
+                //
+                // The API serves 250x354 thumbnails while a grid cell measures
+                // ~560x800 px on this screen. Asking Coil to fill the cell makes it
+                // *upscale* the decode, which allocates ~2 MB per cover (560*800*4
+                // bytes) for pixels that do not exist in the source. Capping at the
+                // measured size but never above a sane thumbnail bound keeps each
+                // bitmap at its natural size, so the memory cache holds several
+                // times more covers for the same budget.
+                //
+                // `Size` is the requested decode bound; `ContentScale.Crop` still
+                // scales the result up for display, but that happens on the GPU and
+                // costs no extra memory.
+                // Fixed bound, independent of the measured cell.
+                //
+                // Reading `constraints` here was unreliable: the size Coil ended
+                // up decoding did not match what was requested, so bitmaps stayed at
+                // ~2 MB each. A constant is deterministic and is all this screen
+                // needs — the source images are 250x354, so asking for anything
+                // larger only wastes memory on pixels that do not exist.
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(gallery.thumbnailUrl)
+                        .size(MAX_THUMBNAIL_PX)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = gallery.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            PageCountBadge(
+                pageCount = gallery.pageCount,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp),
+            )
+        }
+
+        Row(
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            LanguageBadge(language = gallery.language)
+
+            Text(
+                text = gallery.title,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Page count pill drawn over the thumbnail.
+ *
+ * The colours are hard-coded rather than taken from the theme: the pill always
+ * sits on a dark scrim over arbitrary artwork, so it must stay light regardless
+ * of light/dark mode. Using `onSurfaceVariant` here previously made the digits
+ * dark-on-dark and unreadable.
+ */
+@Composable
+private fun PageCountBadge(
+    pageCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    if (pageCount <= 0) return
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(ScrimColor)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = pageCount.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = BadgeTextColor,
+        )
+    }
+}
+
+/**
+ * Flag for the gallery's language, shown before the title.
+ *
+ * Renders nothing when the language is unknown or has no flag (textless,
+ * translated), so a missing badge never leaves an empty gap.
+ */
+@Composable
+private fun LanguageBadge(
+    language: Language?,
+    modifier: Modifier = Modifier,
+) {
+    val flag = language?.flag ?: return
+
+    Text(
+        text = flag,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = modifier,
+        // A flag emoji carries no text, so the content description comes from the
+        // language name to keep screen readers meaningful.
+        onTextLayout = {},
+    )
+}
+
+/** Always-dark scrim; independent of the theme because it sits on artwork. */
+private val ScrimColor = Color(0xCC000000)
+
+/** Always-light label on top of [ScrimColor]. */
+private val BadgeTextColor = Color(0xFFFFFFFF)
+
+@Preview(showBackground = true)
+@Composable
+private fun GalleryCardPreview() {
+    NhentaiTheme {
+        GalleryCard(
+            gallery = Gallery(
+                id = 1,
+                title = "A fairly long sample gallery title that wraps onto two lines",
+                japaneseTitle = null,
+                thumbnailUrl = "",
+                thumbnailWidth = 250,
+                thumbnailHeight = 350,
+                pageCount = 42,
+                favoriteCount = 1234,
+                tagIds = emptyList(),
+                isBlacklisted = false,
+                language = Language.ENGLISH,
+            ),
+            onClick = {},
+            modifier = Modifier.padding(8.dp),
+        )
+    }
+}

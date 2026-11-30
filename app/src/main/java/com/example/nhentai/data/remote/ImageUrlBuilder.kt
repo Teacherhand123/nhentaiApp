@@ -1,0 +1,93 @@
+package com.example.nhentai.data.remote
+
+import com.example.nhentai.domain.model.CdnConfig
+
+/**
+ * Assembles image URLs from the CDN hosts returned by `GET /config`.
+ *
+ * nhentai serves media from several interchangeable subdomains (`i1`/`i2`/`i3`
+ * for pages, `t1`/`t2`/`t3` for thumbnails). Hard-coding one of them is fragile,
+ * so every URL goes through here.
+ *
+ * Path layouts:
+ * - cover/thumbnail: `{thumbServer}/galleries/{mediaId}/cover.{ext}`
+ * - page image:      `{imageServer}/galleries/{mediaId}/{page.path}`
+ * - page thumbnail:  `{thumbServer}/galleries/{mediaId}/{page.thumbnail}`
+ */
+class ImageUrlBuilder(private val config: CdnConfig = CdnConfig.Fallback) {
+
+    /** Deterministic host pick, so the same gallery keeps hitting the same CDN. */
+    private fun imageHost(key: String): String =
+        pick(config.imageServers, key) ?: FALLBACK_IMAGE_HOST
+
+    private fun thumbHost(key: String): String =
+        pick(config.thumbServers, key) ?: FALLBACK_THUMB_HOST
+
+    /**
+     * @param thumbnail the `thumbnail` field from `GalleryListItem`, already a
+     *   relative path such as `galleries/123456/cover.jpg`.
+     *
+     * Paths from the API already carry their extension, so nothing is appended.
+     * `GalleryDetailResponse.thumbnail.path` is used for the cover, and appending
+     * a suffix there produced `cover.webp.webp`.
+     */
+    fun thumbnailUrl(mediaId: String, thumbnail: String): String {
+        if (thumbnail.startsWith("http://") || thumbnail.startsWith("https://")) return thumbnail
+        return "${thumbHost(mediaId)}/${thumbnail.trimStart('/')}"
+    }
+
+    /** Full-size page image. [path] is `PageInfo.path`. */
+    fun pageImageUrl(mediaId: String, path: String): String {
+        if (path.startsWith("http://") || path.startsWith("https://")) return path
+        return "${imageHost(mediaId)}/${path.trimStart('/')}"
+    }
+
+    /** Downscaled page image. [thumbnail] is `PageInfo.thumbnail`. */
+    fun pageThumbnailUrl(mediaId: String, thumbnail: String): String {
+        if (thumbnail.startsWith("http://") || thumbnail.startsWith("https://")) return thumbnail
+        return "${thumbHost(mediaId)}/${thumbnail.trimStart('/')}"
+    }
+
+    /**
+     * Cover image path from `GalleryDetailResponse.cover.path`.
+     *
+     * The API currently returns a doubled extension here (`cover.webp.webp`)
+     * while every other path is correct, so the tail is normalised. nhentai's CDN
+     * tolerates the duplicate, but relying on that would break the moment they fix
+     * it, and it pollutes the disk cache with a second entry per cover.
+     */
+    fun coverUrl(mediaId: String, coverPath: String): String =
+        thumbnailUrl(mediaId, collapseDuplicatedExtension(coverPath))
+
+    /**
+     * Reduces `cover.webp.webp` to `cover.webp`.
+     *
+     * Only collapses when the *whole trailing segment* repeats, so genuine names
+     * containing dots (e.g. `page.001.jpg`) are left alone.
+     */
+    private fun collapseDuplicatedExtension(path: String): String {
+        val segments = path.split('.')
+        // Need at least `name.ext.ext` for there to be anything to collapse.
+        if (segments.size < 3) return path
+
+        val last = segments.last()
+        val secondLast = segments[segments.size - 2]
+        if (last.isEmpty() || !secondLast.equals(last, ignoreCase = true)) return path
+
+        return path.dropLast(last.length + 1)
+    }
+
+    private fun pick(hosts: List<String>, key: String): String? = when {
+        hosts.isEmpty() -> null
+        hosts.size == 1 -> hosts.first()
+        else -> {
+            val index = (key.hashCode().toLong() and 0x7fffffffL) % hosts.size
+            hosts[index.toInt()]
+        }
+    }
+
+    private companion object {
+        const val FALLBACK_IMAGE_HOST = "https://i1.nhentai.net"
+        const val FALLBACK_THUMB_HOST = "https://t1.nhentai.net"
+    }
+}

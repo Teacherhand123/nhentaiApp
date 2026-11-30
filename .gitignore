@@ -1,0 +1,32 @@
+# Android / Gradle
+*.iml
+.gradle/
+.kotlin/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+
+# IDE
+.idea/
+*.hprof
+*.log
+
+# Android Studio's own per-project scratch files
+cache-state.xml
+indexingStamp/
+project-model-cache/
+external_build_system/
+
+# Screenshots and recordings captured during development
+.artifacts/
+
+# Keystore and signing material
+*.jks
+*.keystore
+keystore.properties
+
+# OS noise
+.DS_Store
+Thumbs.db

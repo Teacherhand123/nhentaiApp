@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nhentai</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_favorites">Favorites</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="home_tab_latest">Latest</string>
+    <string name="home_tab_popular">Popular</string>
+    <string name="home_retry">Retry</string>
+
+    <!-- Placeholder -->
+    <string name="placeholder_title">Scaffold ready</string>
+    <string name="placeholder_body">No business screens have been implemented yet.</string>
+</resources>
