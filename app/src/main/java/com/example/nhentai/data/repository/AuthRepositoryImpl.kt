@@ -2,6 +2,7 @@ package com.example.nhentai.data.repository
 
 import com.example.nhentai.data.local.AuthTokenStore
 import com.example.nhentai.data.local.AuthTokens
+import com.example.nhentai.data.local.CachedUser
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.data.remote.NhentaiApi
 import com.example.nhentai.data.remote.apiCall
@@ -11,6 +12,8 @@ import com.example.nhentai.data.remote.dto.RefreshRequestDto
 import com.example.nhentai.data.remote.dto.RegisterRequestDto
 import com.example.nhentai.data.remote.dto.TokenResponseDto
 import com.example.nhentai.data.remote.pow.PowSolver
+import com.example.nhentai.data.session.SessionEvent
+import com.example.nhentai.data.session.SessionEvents
 import com.example.nhentai.domain.model.ApiKeyInfo
 import com.example.nhentai.domain.model.AuthSession
 import com.example.nhentai.domain.model.AuthState
@@ -38,6 +41,7 @@ class AuthRepositoryImpl @Inject constructor(
     private val api: NhentaiApi,
     private val tokenStore: AuthTokenStore,
     private val powSolver: PowSolver,
+    private val sessionEvents: SessionEvents,
 ) : AuthRepository {
 
     private val _authState = MutableStateFlow<AuthState>(AuthState.Unknown)
@@ -52,39 +56,93 @@ class AuthRepositoryImpl @Inject constructor(
      */
     private val refreshMutex = Mutex()
 
+    /**
+     * Restores the signed-in account from storage.
+     *
+     * # Why this does not touch the network
+     *
+     * It used to call `GET /user` and treat the result as the source of truth. Two
+     * things were wrong with that: a cold start could not show the account until
+     * the request came back, and an offline launch was classified as *signed out*,
+     * silently discarding a perfectly valid stored credential.
+     *
+     * Instead the cached account is trusted until the server says otherwise. The
+     * tokens carry no expiry, so "is this still valid" cannot be answered locally
+     * anyway -- and it does not need to be answered until the user does something
+     * that requires the credential. [refreshTokens] handles expiry at that point,
+     * driven by an actual 401 rather than by a guess at launch.
+     *
+     * A stored token with no cached user (an interrupted sign-in, or a state left
+     * by an older build) is treated as signed out: there is nothing to render.
+     */
     override suspend fun restoreSession(): Result<Unit> {
-        val stored = tokenStore.current()
-        if (stored == null) {
-            _authState.value = AuthState.SignedOut
-            return Result.success(Unit)
+        val tokens = tokenStore.current()
+        val user = tokenStore.currentUser()
+
+        _authState.value = if (tokens != null && user != null) {
+            AuthState.SignedIn(user.toDomain())
+        } else {
+            AuthState.SignedOut
         }
 
-        // Validate against the server instead of trusting the presence of a token:
-        // it may have expired or been revoked on another device.
-        val result = apiCall { api.getCurrentUser() }
-        return result.fold(
+        return Result.success(Unit)
+    }
+
+    /**
+     * Re-reads the account from the server and updates the cache.
+     *
+     * Separate from [restoreSession] so it can run in the background after the UI
+     * has already rendered the cached account. A 401 here is authoritative: the
+     * stored credential really is dead, so the state moves to
+     * [AuthState.Expired]. A network failure is *not* authoritative and leaves the
+     * signed-in state alone -- the user is still signed in, the app just cannot
+     * confirm it right now.
+     */
+    internal suspend fun refreshUser(): Result<CurrentUser> {
+        if (tokenStore.current() == null) {
+            _authState.value = AuthState.SignedOut
+            return Result.failure(ApiException.Unauthorized(401, "Not signed in"))
+        }
+
+        return apiCall { api.getCurrentUser() }.fold(
             onSuccess = { dto ->
-                _authState.value = AuthState.SignedIn(
-                    CurrentUser(
+                val user = CurrentUser(
+                    id = dto.id,
+                    username = dto.username,
+                    slug = dto.slug,
+                    avatarUrl = dto.avatarUrl,
+                )
+                tokenStore.saveUser(
+                    CachedUser(
                         id = dto.id,
                         username = dto.username,
                         slug = dto.slug,
                         avatarUrl = dto.avatarUrl,
                     ),
                 )
-                Result.success(Unit)
+                _authState.value = AuthState.SignedIn(user)
+                Result.success(user)
             },
             onFailure = { error ->
                 if (error is ApiException.Unauthorized) {
-                    // A rejected token is different from having none: the UI should
-                    // say the session ended rather than show a first-run prompt.
-                    _authState.value = AuthState.Expired
-                } else {
-                    _authState.value = AuthState.SignedOut
+                    expireSession()
                 }
+                // Everything else leaves the state untouched on purpose.
                 Result.failure(error)
             },
         )
+    }
+
+    /**
+     * Marks the session dead and tells the UI, wherever it happens to be.
+     *
+     * Both halves matter: the state drives what Settings renders, the event drives
+     * the message the user sees on the screen they are actually looking at.
+     */
+    private fun expireSession() {
+        if (_authState.value is AuthState.Expired) return
+        _authState.value = AuthState.Expired
+        sessionEvents.emit(SessionEvent.Expired)
     }
 
     override suspend fun signIn(
@@ -270,20 +328,38 @@ class AuthRepositoryImpl @Inject constructor(
             onFailure = { error ->
                 // The refresh token itself was rejected: the session is over and
                 // there is nothing to retry with.
+                //
+                // A network failure is not the same thing and must not clear the
+                // credential -- being offline would otherwise sign the user out.
                 if (error is ApiException.Unauthorized) {
                     tokenStore.clear()
-                    _authState.value = AuthState.Expired
+                    expireSession()
                 }
                 Result.failure(error)
             },
         )
     }
 
+    /**
+     * Writes the tokens and the account they belong to.
+     *
+     * Both, always: the two are what makes a cold start render a signed-in state
+     * without asking the server, so storing one without the other would leave the
+     * app with a credential it cannot attribute to anyone.
+     */
     private suspend fun persist(response: TokenResponseDto) {
         tokenStore.save(
             AuthTokens(
                 accessToken = response.accessToken,
                 refreshToken = response.refreshToken,
+            ),
+        )
+        tokenStore.saveUser(
+            CachedUser(
+                id = response.user.id,
+                username = response.user.username,
+                slug = response.user.slug,
+                avatarUrl = response.user.avatarUrl,
             ),
         )
     }
@@ -296,3 +372,10 @@ private fun com.example.nhentai.data.remote.dto.UserInfoDto.toDomain(): CurrentU
         slug = slug,
         avatarUrl = avatarUrl,
     )
+
+private fun CachedUser.toDomain(): CurrentUser = CurrentUser(
+    id = id,
+    username = username,
+    slug = slug,
+    avatarUrl = avatarUrl,
+)

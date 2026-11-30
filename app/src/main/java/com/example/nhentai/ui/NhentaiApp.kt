@@ -16,12 +16,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -71,6 +75,15 @@ fun NhentaiApp(
     val sharedTransition = rememberSharedGalleryTransition()
     // Drives the bottom bar's fade-out while scrolling the content.
     val chrome = rememberChromeVisibility()
+
+    // Shown above every destination so a session ending is reported wherever the
+    // user happens to be, rather than only inside Settings.
+    val sessionSnackbarHost = remember { SnackbarHostState() }
+    val sessionEventsViewModel: SessionEventViewModel = hiltViewModel()
+    SessionEventHost(
+        events = sessionEventsViewModel.events,
+        snackbarHostState = sessionSnackbarHost,
+    )
 
     // The bottom bar is hidden on immersive destinations such as the reader.
     val showBottomBar = currentDestination?.hierarchy?.any { dest ->
@@ -226,6 +239,12 @@ fun NhentaiApp(
         // scrolled underneath the status bar. Relies on Compose rather than
         // SystemBarStyle, which several OEM skins ignore.
         StatusBarScrim(modifier = Modifier.align(Alignment.TopCenter))
+
+        // Last child, so it draws over everything including the bottom bar.
+        SnackbarHost(
+            hostState = sessionSnackbarHost,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 
