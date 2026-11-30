@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -70,7 +71,14 @@ fun HomeRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val gridState = rememberLazyGridState()
+    // Survives leaving the composition.
+    //
+    // `rememberLazyGridState` is destroyed when this screen leaves the composition,
+    // which happens on every navigation to a detail screen. Coming back therefore
+    // built a brand new state and the grid snapped to the top -- the position the
+    // user had scrolled to was lost. `rememberSaveable` keeps it across that
+    // round trip, so returning to the list lands where it was left.
+    val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
     // Hide the bottom bar and the tab row while scrolling so the artwork gets the
     // full screen. The scope is handed to ChromeVisibility so it can animate the
@@ -114,7 +122,23 @@ fun HomeRoute(
     // every page change. The grid is also told not to drive the chrome while this
     // reset happens, and the chrome is set -- not animated -- to match the state
     // the user was already in.
+    // What the grid was last reset for.
+    //
+    // Without this, returning from a detail screen re-ran the reset: a
+    // `LaunchedEffect` restarts whenever this composable re-enters the composition,
+    // and although neither `currentPage` nor `selectedTab` had changed, the call
+    // still happened and undid the restored scroll position. Recording the pair
+    // makes the first pass after a return a no-op.
+    var resetForPage by rememberSaveable { mutableStateOf(-1) }
+    var resetForTab by rememberSaveable { mutableStateOf<HomeTab?>(null) }
+
     LaunchedEffect(uiState.currentPage, uiState.selectedTab) {
+        if (resetForPage == uiState.currentPage && resetForTab == uiState.selectedTab) {
+            return@LaunchedEffect
+        }
+        resetForPage = uiState.currentPage
+        resetForTab = uiState.selectedTab
+
         // Keeps whatever the user currently had: shown stays shown, hidden stays
         // hidden. Forcing it visible would contradict the requirement that a page
         // change must not alter chrome state either way.

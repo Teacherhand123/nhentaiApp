@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -81,7 +82,9 @@ fun SearchRoute(
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val gridState = rememberLazyGridState()
+    // Survives leaving the composition, so returning from a gallery lands where the
+    // list was left rather than at the top.
+    val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
     // Feed scroll deltas into the shared chrome state, exactly as Home does.
     LaunchedEffect(gridState) {

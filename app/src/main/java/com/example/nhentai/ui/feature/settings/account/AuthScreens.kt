@@ -148,11 +148,14 @@ fun AuthFormScreen(
                 enabled = !isBusy && captchaToken != null,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                if (isBusy) {
-                    CircularProgressIndicator(Modifier.height(18.dp))
-                } else {
-                    Text(submitLabel)
-                }
+                // Text, not a spinner.
+                //
+                // The spinner was constrained by height only, so it stretched to the
+                // button's full width and rendered as a rotating ellipse -- which
+                // reads as a glitch rather than as progress. The dots say the same
+                // thing without any shape to get wrong, and the line below already
+                // explains why it takes a moment.
+                Text(if (isBusy) "$submitLabel…" else submitLabel)
             }
 
             if (isBusy) {

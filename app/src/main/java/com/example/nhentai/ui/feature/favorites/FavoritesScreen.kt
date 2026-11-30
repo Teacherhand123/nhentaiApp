@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +66,9 @@ fun FavoritesRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val gridState = rememberLazyGridState()
+    // Survives leaving the composition, so returning from a gallery lands where the
+    // list was left rather than at the top.
+    val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
@@ -106,7 +109,13 @@ fun FavoritesRoute(
 
     // A page change starts at the top without moving the chrome: a programmatic
     // jump is still a scroll and would otherwise slide the bar out on every turn.
+    //
+    // Guarded so returning from a gallery does not undo the restored scroll
+    // position -- see the same guard on Home.
+    var resetForPage by rememberSaveable { mutableStateOf(-1) }
     LaunchedEffect(uiState.currentPage) {
+        if (resetForPage == uiState.currentPage) return@LaunchedEffect
+        resetForPage = uiState.currentPage
         chrome.holdDuringProgrammaticScroll {
             gridState.scrollToItem(0)
         }

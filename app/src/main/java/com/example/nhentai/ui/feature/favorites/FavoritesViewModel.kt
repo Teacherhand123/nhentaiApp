@@ -139,44 +139,33 @@ class FavoritesViewModel @Inject constructor(
     /**
      * Removes a gallery from favourites.
      *
-     * Optimistic: the card disappears immediately and comes back if the server
-     * disagrees. Removing it from *this* list is the whole action, so making the
-     * user wait a round trip before it happens would feel broken.
-     *
-     * On failure the gallery is re-inserted at its original index rather than at
-     * the end, so the list does not silently reorder.
+     * Pessimistic: the card stays put, with a spinner on its heart, until the server
+     * confirms. The alternative -- removing it immediately and putting it back on
+     * failure -- briefly tells the user something that is not true yet, and if the
+     * request is slow they see the card vanish and reappear. A short wait with
+     * visible progress is the more honest of the two.
      */
     fun removeFavorite(galleryId: Long) {
         if (galleryId in _uiState.value.updatingIds) return
+        if (_uiState.value.galleries.none { it.id == galleryId }) return
 
-        val before = _uiState.value.galleries
-        val index = before.indexOfFirst { it.id == galleryId }
-        if (index == -1) return
-
-        _uiState.update {
-            it.copy(
-                galleries = before.filterNot { gallery -> gallery.id == galleryId },
-                updatingIds = it.updatingIds + galleryId,
-            )
-        }
+        _uiState.update { it.copy(updatingIds = it.updatingIds + galleryId) }
 
         viewModelScope.launch {
             galleryRepository.setFavorite(galleryId, favorite = false).fold(
                 onSuccess = {
-                    _uiState.update { it.copy(updatingIds = it.updatingIds - galleryId) }
+                    _uiState.update { state ->
+                        state.copy(
+                            galleries = state.galleries.filterNot { it.id == galleryId },
+                            updatingIds = state.updatingIds - galleryId,
+                        )
+                    }
                     _effects.send(FavoritesEffect.ShowMessage("Removed from favorites"))
                 },
                 onFailure = { throwable ->
                     val error = throwable as? ApiException ?: ApiException.Unknown(throwable)
-                    _uiState.update { state ->
-                        val restored = state.galleries.toMutableList().apply {
-                            add(index.coerceIn(0, size), before[index])
-                        }
-                        state.copy(
-                            galleries = restored,
-                            updatingIds = state.updatingIds - galleryId,
-                        )
-                    }
+                    // Nothing to undo: the list was never touched.
+                    _uiState.update { it.copy(updatingIds = it.updatingIds - galleryId) }
                     _effects.send(FavoritesEffect.ShowMessage(error.userMessage()))
                 },
             )
