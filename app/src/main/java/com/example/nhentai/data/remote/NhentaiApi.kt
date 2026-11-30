@@ -1,16 +1,30 @@
 package com.example.nhentai.data.remote
 
+import com.example.nhentai.data.remote.dto.ApiKeyCreatedDto
+import com.example.nhentai.data.remote.dto.ApiKeyDto
+import com.example.nhentai.data.remote.dto.CaptchaInfoDto
 import com.example.nhentai.data.remote.dto.CommentDto
 import com.example.nhentai.data.remote.dto.ConfigDto
+import com.example.nhentai.data.remote.dto.CreateApiKeyRequestDto
 import com.example.nhentai.data.remote.dto.DownloadResponseDto
 import com.example.nhentai.data.remote.dto.FavoriteResponseDto
 import com.example.nhentai.data.remote.dto.GalleryDetailDto
 import com.example.nhentai.data.remote.dto.GalleryListItemDto
+import com.example.nhentai.data.remote.dto.LoginRequestDto
+import com.example.nhentai.data.remote.dto.LogoutRequestDto
 import com.example.nhentai.data.remote.dto.PaginatedResponseDto
+import com.example.nhentai.data.remote.dto.PowChallengeDto
+import com.example.nhentai.data.remote.dto.RefreshRequestDto
+import com.example.nhentai.data.remote.dto.RegisterRequestDto
+import com.example.nhentai.data.remote.dto.SessionDto
+import com.example.nhentai.data.remote.dto.SuccessDto
 import com.example.nhentai.data.remote.dto.TagDto
+import com.example.nhentai.data.remote.dto.TokenResponseDto
 import com.example.nhentai.data.remote.dto.UserMeDto
+import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -43,6 +57,83 @@ interface NhentaiApi {
      */
     @GET("api/v2/user")
     suspend fun getCurrentUser(): UserMeDto
+
+    // endregion
+
+    // region auth
+
+    /**
+     * `GET /api/v2/pow` — the challenge a write endpoint expects.
+     *
+     * [action] selects a per-action difficulty (`login`, `register`, `gts_create`, ...).
+     */
+    @GET("api/v2/pow")
+    suspend fun getPowChallenge(@Query("action") action: String): PowChallengeDto
+
+    /** `GET /api/v2/captcha` — which captcha provider to render, and its key. */
+    @GET("api/v2/captcha")
+    suspend fun getCaptchaInfo(): CaptchaInfoDto
+
+    /**
+     * `POST /api/v2/auth/login` — exchange credentials for tokens.
+     *
+     * Guarded by proof of work and a captcha; a request missing either, or with
+     * wrong credentials, fails with the same uninformative 400/401, so the UI
+     * cannot distinguish the causes and must not pretend to.
+     */
+    @POST("api/v2/auth/login")
+    suspend fun login(@Body request: LoginRequestDto): TokenResponseDto
+
+    /** `POST /api/v2/auth/register` — create an account and receive tokens. */
+    @POST("api/v2/auth/register")
+    suspend fun register(@Body request: RegisterRequestDto): TokenResponseDto
+
+    /** `POST /api/v2/auth/refresh` — swap a refresh token for a new pair. */
+    @POST("api/v2/auth/refresh")
+    suspend fun refresh(@Body request: RefreshRequestDto): TokenResponseDto
+
+    /** `POST /api/v2/auth/logout` — revoke one session. */
+    @POST("api/v2/auth/logout")
+    suspend fun logout(@Body request: LogoutRequestDto): SuccessDto
+
+    /** `POST /api/v2/auth/logout/all` — revoke every session for the account. */
+    @POST("api/v2/auth/logout/all")
+    suspend fun logoutAll(): SuccessDto
+
+    /**
+     * `GET /api/v2/auth/sessions` — the signed-in devices.
+     *
+     * The refresh token goes in a header, not the usual `Authorization` one: this
+     * endpoint identifies the session by the refresh token rather than the access
+     * token, so that a stolen access token cannot enumerate other devices.
+     */
+    @GET("api/v2/auth/sessions")
+    suspend fun getSessions(@Header("x-refresh-token") refreshToken: String): List<SessionDto>
+
+    /** `DELETE /api/v2/auth/sessions/{sessionId}` — sign one device out. */
+    @DELETE("api/v2/auth/sessions/{session_id}")
+    suspend fun revokeSession(@Path("session_id") sessionId: String): SuccessDto
+
+    // endregion
+
+    // region api keys
+
+    /** `GET /api/v2/user/keys` — keys belonging to the caller. */
+    @GET("api/v2/user/keys")
+    suspend fun getApiKeys(): List<ApiKeyDto>
+
+    /**
+     * `POST /api/v2/user/keys` — create a key.
+     *
+     * The response carries the secret in plain text, and that is the only time
+     * it is ever returned.
+     */
+    @POST("api/v2/user/keys")
+    suspend fun createApiKey(@Body request: CreateApiKeyRequestDto): ApiKeyCreatedDto
+
+    /** `DELETE /api/v2/user/keys/{keyId}` — revoke a key. */
+    @DELETE("api/v2/user/keys/{key_id}")
+    suspend fun revokeApiKey(@Path("key_id") keyId: String): SuccessDto
 
     // endregion
 

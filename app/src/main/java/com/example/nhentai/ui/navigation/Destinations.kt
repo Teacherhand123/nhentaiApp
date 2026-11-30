@@ -35,6 +35,29 @@ sealed interface Destination {
     }
 
     /**
+     * Account sub-screens of Settings.
+     *
+     * Real navigation destinations rather than a `when` inside the Settings
+     * composable: the system back gesture has to unwind them one at a time, and
+     * that only works if they are genuinely on the back stack.
+     */
+    data object SettingsSignIn : Destination {
+        override val route: String = "settings/sign-in"
+    }
+
+    data object SettingsRegister : Destination {
+        override val route: String = "settings/register"
+    }
+
+    data object SettingsSessions : Destination {
+        override val route: String = "settings/sessions"
+    }
+
+    data object SettingsApiKeys : Destination {
+        override val route: String = "settings/api-keys"
+    }
+
+    /**
      * Detail destinations, not yet reachable from the UI.
      * Kept here as documentation of the intended graph.
      */

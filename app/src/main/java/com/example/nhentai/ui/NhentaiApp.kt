@@ -1,6 +1,13 @@
 package com.example.nhentai.ui
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +35,12 @@ import androidx.navigation.navArgument
 import com.example.nhentai.ui.common.PlaceholderScreen
 import com.example.nhentai.ui.common.StatusBarScrim
 import com.example.nhentai.ui.feature.detail.DetailRoute
+import com.example.nhentai.ui.feature.settings.SettingsApiKeysRoute
+import com.example.nhentai.ui.feature.settings.SettingsRegisterRoute
+import com.example.nhentai.ui.feature.settings.SettingsRoute
+import com.example.nhentai.ui.feature.settings.SettingsSessionsRoute
+import com.example.nhentai.ui.feature.settings.SettingsSignInRoute
+import com.example.nhentai.ui.navigation.NavMotion
 import com.example.nhentai.ui.feature.home.HomeRoute
 import com.example.nhentai.ui.feature.reader.ReaderRoute
 import com.example.nhentai.ui.navigation.BottomBar
@@ -41,7 +54,6 @@ import com.example.nhentai.ui.navigation.detailPopEnter
 import com.example.nhentai.ui.navigation.detailPopExit
 import com.example.nhentai.ui.navigation.tabEnter
 import com.example.nhentai.ui.navigation.tabExit
-import com.example.nhentai.ui.navigation.underneathEnter
 import com.example.nhentai.ui.navigation.underneathExit
 
 /**
@@ -106,7 +118,65 @@ fun NhentaiApp(
 
             topLevelDestination(Destination.Search.route) { PlaceholderScreen("Search") }
             topLevelDestination(Destination.Favorites.route) { PlaceholderScreen("Favorites") }
-            topLevelDestination(Destination.Settings.route) { PlaceholderScreen("Settings") }
+
+            topLevelDestination(Destination.Settings.route) {
+                SettingsRoute(
+                    onSignInClick = { navController.navigate(Destination.SettingsSignIn.route) },
+                    onRegisterClick = { navController.navigate(Destination.SettingsRegister.route) },
+                    onSessionsClick = { navController.navigate(Destination.SettingsSessions.route) },
+                    onApiKeysClick = { navController.navigate(Destination.SettingsApiKeys.route) },
+                )
+            }
+
+            // Account sub-screens.
+            //
+            // Real destinations rather than a `when` inside Settings so the system
+            // back gesture unwinds them one level at a time: sign-in -> settings ->
+            // whatever was before. A single composable swapping its own content
+            // would make back leave Settings entirely.
+            //
+            // All four share Settings' transition treatment, which is a plain
+            // horizontal push rather than the gallery's scale/fade: these are a
+            // stack of ordinary screens, not artwork growing out of a thumbnail.
+            composable(
+                route = Destination.SettingsSignIn.route,
+                enterTransition = { accountSubEnter() },
+                exitTransition = { accountSubExit() },
+                popEnterTransition = { accountSubPopEnter() },
+                popExitTransition = { accountSubPopExit() },
+            ) {
+                SettingsSignInRoute(onSignedIn = { navController.popBackStack() })
+            }
+
+            composable(
+                route = Destination.SettingsRegister.route,
+                enterTransition = { accountSubEnter() },
+                exitTransition = { accountSubExit() },
+                popEnterTransition = { accountSubPopEnter() },
+                popExitTransition = { accountSubPopExit() },
+            ) {
+                SettingsRegisterRoute(onRegistered = { navController.popBackStack() })
+            }
+
+            composable(
+                route = Destination.SettingsSessions.route,
+                enterTransition = { accountSubEnter() },
+                exitTransition = { accountSubExit() },
+                popEnterTransition = { accountSubPopEnter() },
+                popExitTransition = { accountSubPopExit() },
+            ) {
+                SettingsSessionsRoute()
+            }
+
+            composable(
+                route = Destination.SettingsApiKeys.route,
+                enterTransition = { accountSubEnter() },
+                exitTransition = { accountSubExit() },
+                popEnterTransition = { accountSubPopEnter() },
+                popExitTransition = { accountSubPopExit() },
+            ) {
+                SettingsApiKeysRoute()
+            }
 
             composable(
                 route = Destination.GalleryDetail.route,
@@ -172,28 +242,62 @@ private fun androidx.navigation.NavGraphBuilder.topLevelDestination(
 ) {
     composable(
         route = route,
-        // Switching tabs is a sibling move, so it only cross-fades.
-        // Being covered by (or revealed by) a detail screen slides instead,
-        // which is what makes the push read as a new layer on top.
-        enterTransition = { if (isOpeningFromDetail()) underneathEnter() else tabEnter },
-        exitTransition = { if (isCoveredByDetail()) underneathExit() else tabExit },
-        popEnterTransition = { underneathEnter() },
-        popExitTransition = { underneathExit() },
+        enterTransition = {
+            // Coming back from a detail screen: the list is being revealed from
+            // underneath, so fades in without sliding.
+            // Coming from another tab: plain cross-fade, no movement.
+            tabEnter
+        },
+        exitTransition = {
+            // Only slide when a *pushed* screen is covering this one, so the push
+            // reads as a new layer arriving on top. Switching tabs must not slide:
+            // both tabs are siblings, and moving one out of the way implies a
+            // hierarchy that does not exist there.
+            if (isCoveredByDetail()) underneathExit() else tabExit
+        },
+        popEnterTransition = { tabEnter },
+        // Left upward (popped back to a tab) must be a plain fade too. Using the
+        // sliding treatment here is what made "go to Home from any tab" show the
+        // previous tab sliding off to the left.
+        popExitTransition = { tabExit },
         content = { content() },
     )
 }
 
 /** True when a detail route is being pushed on top of this destination. */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.isCoveredByDetail(): Boolean =
-    targetState.destination.route?.startsWith(DETAIL_PREFIX) == true
-
-/** True when a detail route is being popped, revealing this destination. */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.isOpeningFromDetail(): Boolean =
-    initialState.destination.route?.startsWith(DETAIL_PREFIX) == true ||
-        initialState.destination.route?.startsWith(READER_PREFIX) == true
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.isCoveredByDetail(): Boolean {
+    val target = targetState.destination.route
+    return target != null && (target.startsWith(DETAIL_PREFIX) || target.startsWith(READER_PREFIX))
+}
 
 private const val DETAIL_PREFIX = "gallery/"
 private const val READER_PREFIX = "reader/"
+
+/**
+ * Pushing an account sub-screen.
+ *
+ * A short horizontal push, matching what a stack of ordinary settings pages does
+ * elsewhere in Android. It deliberately does not use the gallery's scale/fade:
+ * that treatment exists to make a cover grow out of a thumbnail, which means
+ * nothing here.
+ */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubEnter(): EnterTransition =
+    slideInHorizontally(
+        initialOffsetX = { fullWidth -> fullWidth / 6 },
+        animationSpec = tween(220, easing = NavMotion.decelerate),
+    ) + fadeIn(animationSpec = tween(220))
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubExit(): ExitTransition =
+    fadeOut(animationSpec = tween(160, easing = NavMotion.accelerate))
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubPopEnter(): EnterTransition =
+    fadeIn(animationSpec = tween(200, easing = NavMotion.decelerate))
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubPopExit(): ExitTransition =
+    slideOutHorizontally(
+        targetOffsetX = { fullWidth -> fullWidth / 6 },
+        animationSpec = tween(200, easing = NavMotion.accelerate),
+    ) + fadeOut(animationSpec = tween(200))
 
 /**
  * Navigates between top level destinations while keeping a single copy of each

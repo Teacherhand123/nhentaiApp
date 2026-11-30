@@ -2,15 +2,20 @@ package com.example.nhentai.di
 
 import android.util.Log
 import com.example.nhentai.BuildConfig
+import com.example.nhentai.data.local.TokenProvider
 import com.example.nhentai.data.remote.NhentaiApi
 import com.example.nhentai.data.remote.interceptor.AuthInterceptor
 import com.example.nhentai.data.remote.interceptor.RateLimitInterceptor
 import com.example.nhentai.data.remote.interceptor.RateLimitSnapshot
 import com.example.nhentai.data.remote.interceptor.RetryBackoffInterceptor
+import com.example.nhentai.data.remote.interceptor.TokenRefreshInterceptor
+import com.example.nhentai.data.repository.AuthRepositoryImpl
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -25,8 +30,8 @@ import javax.inject.Singleton
 /**
  * Network layer wiring.
  *
- * Interceptor order matters: authentication headers must be attached before the
- * request is logged, so the log line shows the same request the server sees.
+ * Interceptor order matters and is not arbitrary -- see the comments on each
+ * `addInterceptor` call.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -56,7 +61,14 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(rateLimitState: AtomicReference<RateLimitSnapshot?>): OkHttpClient {
+    fun provideOkHttpClient(
+        rateLimitState: AtomicReference<RateLimitSnapshot?>,
+        tokenProvider: TokenProvider,
+        // Lazy, not direct: the repository needs this client to make its own
+        // requests, so injecting it eagerly would form a cycle. Nothing touches
+        // the repository until a 401 actually asks for a refresh.
+        authRepository: Lazy<AuthRepositoryImpl>,
+    ): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
             level = if (BuildConfig.DEBUG) {
                 HttpLoggingInterceptor.Level.BASIC
@@ -66,23 +78,41 @@ object NetworkModule {
         }
 
         // Whether the budgets are the authenticated ones is decided per request
-        // rather than once: the key can be added or a user can log in at runtime.
-        val isAuthenticated: () -> Boolean = { BuildConfig.API_KEY.isNotBlank() }
+        // rather than once: an API key can be configured, and a user can sign in
+        // or out while the app is running.
+        val isAuthenticated: () -> Boolean = {
+            BuildConfig.API_KEY.isNotBlank() || tokenProvider.hasToken()
+        }
 
         return OkHttpClient.Builder()
             // Outermost: attach headers once, before anything can retry. A retry
-            // re-runs the inner chain, so without this ordering each attempt
-            // would re-derive headers and the log would show unauth'd requests.
+            // re-runs the inner chain, so without this ordering each attempt would
+            // re-derive headers and the retried request would look unauthenticated.
             .addInterceptor(
                 AuthInterceptor(
                     userAgent = BuildConfig.USER_AGENT,
                     apiKey = BuildConfig.API_KEY,
+                    accessToken = { tokenProvider.current() },
+                ),
+            )
+            // Inside the header interceptor so a retried request still gets its
+            // headers, and outside the rate limiter so retrying after a refresh
+            // does not spend a second slot on the same logical call.
+            .addInterceptor(
+                TokenRefreshInterceptor(
+                    hasUserToken = { tokenProvider.hasToken() },
+                    refresh = {
+                        // Blocking deliberately: interceptors run off the main
+                        // thread and the request cannot proceed until the new
+                        // token exists.
+                        runBlocking {
+                            authRepository.get().refreshTokens().getOrNull()?.accessToken
+                        }
+                    },
                 ),
             )
             // Paces requests so the per-route budgets are respected before the
-            // server has to reject anything. Sits outside the retry interceptor
-            // so a retry re-enters this gate as well -- a burst of retries is
-            // exactly the traffic that would trip the limit again.
+            // server has to reject anything.
             .addInterceptor(
                 RateLimitInterceptor(
                     isAuthenticated = isAuthenticated,
