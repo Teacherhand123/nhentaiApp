@@ -23,6 +23,10 @@ external_build_system/
 .artifacts/
 
 # Keystore and signing material
+#
+# A release APK stays signed by the same key for the life of its install, so this
+# file is not reproducible: losing it means no future build can upgrade an
+# installed copy, and committing it would let anyone sign as this app.
 *.jks
 *.keystore
 keystore.properties

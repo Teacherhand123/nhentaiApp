@@ -7,26 +7,26 @@ import okhttp3.Response
  * Adds the mandatory headers to every request and supplies the credential.
  *
  * `User-Agent` is required by the nhentai API documentation and is what they use
- * to identify traffic — a missing or generic agent risks being throttled.
+ * to identify traffic -- a missing or generic agent risks being throttled.
  *
- * # Which credential
+ * # Why there is only one credential
  *
- * Two schemes exist and only one may be sent. A signed-in user's token wins over
- * the build's API key: the token is what the person actually authenticated with,
- * it carries their own permissions and blacklist, and it is what the session
- * endpoints require. The API key is a fallback for builds that ship one, or for
- * users who have not signed in.
+ * The app used to also carry an API key compiled into `BuildConfig`. That has been
+ * removed: a key shipped inside the APK is readable by anyone who unzips it, and
+ * it would spend *its owner's* rate-limit budget on a stranger's traffic. Since
+ * every authenticated feature (favourites, blacklist, sessions, downloads) already
+ * goes through a signed-in user's own token, the key added nothing except that
+ * exposure.
  *
- * Both use nhentai's non-standard `Authorization` prefix -- `User <token>` or
- * `Key <api_key>`, not `Bearer`.
+ * So a request is authenticated exactly when the user has signed in. Everything
+ * else is anonymous, which the API supports for browsing.
+ *
+ * The prefix is nhentai's own and is not `Bearer`: it is `User <token>`.
  */
 internal class AuthInterceptor(
     private val userAgent: String,
-    private val apiKey: String,
     /** Current access token, or null when signed out. */
-    // Defaulted rather than required so a caller that only needs the API-key path
-    // (tests, and any future non-auth client) does not have to supply one.
-    private val accessToken: () -> String? = { null },
+    private val accessToken: () -> String?,
     private val acceptLanguage: String = "en-US,en;q=0.9",
 ) : Interceptor {
 
@@ -44,10 +44,8 @@ internal class AuthInterceptor(
             .apply {
                 if (isSessionEndpoint) return@apply
 
-                val token = accessToken()
-                when {
-                    token != null -> header("Authorization", "User $token")
-                    apiKey.isNotBlank() -> header("Authorization", "Key $apiKey")
+                accessToken()?.let { token ->
+                    header("Authorization", "User $token")
                 }
             }
             .build()

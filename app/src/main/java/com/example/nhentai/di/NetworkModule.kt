@@ -78,11 +78,8 @@ object NetworkModule {
         }
 
         // Whether the budgets are the authenticated ones is decided per request
-        // rather than once: an API key can be configured, and a user can sign in
-        // or out while the app is running.
-        val isAuthenticated: () -> Boolean = {
-            BuildConfig.API_KEY.isNotBlank() || tokenProvider.hasToken()
-        }
+        // rather than once: a user can sign in or out while the app is running.
+        val isAuthenticated: () -> Boolean = { tokenProvider.hasToken() }
 
         return OkHttpClient.Builder()
             // Outermost: attach headers once, before anything can retry. A retry
@@ -91,13 +88,18 @@ object NetworkModule {
             .addInterceptor(
                 AuthInterceptor(
                     userAgent = BuildConfig.USER_AGENT,
-                    apiKey = BuildConfig.API_KEY,
                     accessToken = { tokenProvider.current() },
                 ),
             )
             // Inside the header interceptor so a retried request still gets its
-            // headers, and outside the rate limiter so retrying after a refresh
-            // does not spend a second slot on the same logical call.
+            // headers.
+            //
+            // Note this sits *outside* the rate limiter, so its retry does pass
+            // through `RateLimitInterceptor` a second time and does spend a second
+            // slot. That is deliberate: the two attempts are two requests leaving
+            // the device, and pacing them as one would let a token refresh double
+            // the rate the server sees. The comment here previously claimed the
+            // opposite.
             .addInterceptor(
                 TokenRefreshInterceptor(
                     hasUserToken = { tokenProvider.hasToken() },

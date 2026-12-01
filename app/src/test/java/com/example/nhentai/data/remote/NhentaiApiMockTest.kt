@@ -40,7 +40,7 @@ class NhentaiApiMockTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        api = buildApi(apiKey = "nhk_TEST_KEY")
+        api = buildApi(accessToken = "test-access-token")
     }
 
     @After
@@ -48,12 +48,12 @@ class NhentaiApiMockTest {
         server.shutdown()
     }
 
-    private fun buildApi(apiKey: String): NhentaiApi {
+    private fun buildApi(accessToken: String?): NhentaiApi {
         val client = OkHttpClient.Builder()
             .addInterceptor(
                 AuthInterceptor(
                     userAgent = "NhentaiClient/0.1.0 (test)",
-                    apiKey = apiKey,
+                    accessToken = { accessToken },
                 ),
             )
             .build()
@@ -75,7 +75,7 @@ class NhentaiApiMockTest {
         val request = server.takeRequest()
         assertEquals("GET", request.method)
         assertEquals("/api/v2/galleries?page=2&per_page=25", request.path)
-        assertEquals("Key nhk_TEST_KEY", request.getHeader("Authorization"))
+        assertEquals("User test-access-token", request.getHeader("Authorization"))
         assertEquals("NhentaiClient/0.1.0 (test)", request.getHeader("User-Agent"))
 
         assertEquals(2, response.numPages)
@@ -103,8 +103,8 @@ class NhentaiApiMockTest {
     }
 
     @Test
-    fun `omitted api key results in no Authorization header`() = runTest {
-        val anonymousApi = buildApi(apiKey = "")
+    fun `signed out sends no Authorization header`() = runTest {
+        val anonymousApi = buildApi(accessToken = null)
         server.enqueue(jsonResponse(CONFIG_BODY))
 
         anonymousApi.getConfig()
@@ -112,6 +112,17 @@ class NhentaiApiMockTest {
         val request = server.takeRequest()
         assertNull(request.getHeader("Authorization"))
         assertEquals("NhentaiClient/0.1.0 (test)", request.getHeader("User-Agent"))
+    }
+
+    @Test
+    fun `signed in sends the token with the User prefix`() = runTest {
+        server.enqueue(jsonResponse(CONFIG_BODY))
+
+        api.getConfig()
+
+        // nhentai's own scheme, not Bearer: the tests pin the prefix because a
+        // wrong one fails with an uninformative 401.
+        assertEquals("User test-access-token", server.takeRequest().getHeader("Authorization"))
     }
 
     @Test

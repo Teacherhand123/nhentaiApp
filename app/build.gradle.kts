@@ -32,6 +32,26 @@ fun localProperty(key: String, fallback: String): String =
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
 
+/**
+ * The signing material, read the same way.
+ *
+ * The keystore itself and its passwords are git-ignored -- a released APK is signed
+ * for its whole install lifetime, so losing this file means no future build can
+ * upgrade an installed copy, and committing it would let anyone else sign as this
+ * app.
+ *
+ * When the properties are absent the release build is left unsigned rather than
+ * failing: a contributor without the key can still `assembleRelease` to check that
+ * the build works, they just cannot install the result.
+ */
+val releaseStoreFile: String? = localProperties.getProperty("RELEASE_STORE_FILE")
+val releaseStorePassword: String? = localProperties.getProperty("RELEASE_STORE_PASSWORD")
+val releaseKeyAlias: String? = localProperties.getProperty("RELEASE_KEY_ALIAS")
+val releaseKeyPassword: String? = localProperties.getProperty("RELEASE_KEY_PASSWORD")
+val hasReleaseSigning =
+    releaseStoreFile != null && releaseStorePassword != null &&
+        releaseKeyAlias != null && releaseKeyPassword != null
+
 android {
     namespace = "com.example.nhentai"
     compileSdk = 37
@@ -50,32 +70,46 @@ android {
             "BASE_URL",
             "\"${localProperty("NHENTAI_BASE_URL", "https://nhentai.net/")}\"",
         )
-        buildConfigField(
-            "String",
-            "API_KEY",
-            "\"${localProperty("NHENTAI_API_KEY", "")}\"",
-        )
+        // No API key is shipped. A key compiled into the APK is readable by
+        // anyone who unzips it, and it would spend its owner's rate-limit budget
+        // on a stranger's traffic -- see AuthInterceptor for the full reasoning.
+        // Authenticated requests carry the signed-in user's own token instead.
         buildConfigField("String", "USER_AGENT", "\"NhentaiClient/0.1.0 (android)\"")
+    }
 
-        // Debug-only credentials for the login probe. Reading them from
-        // local.properties keeps them out of the repository, and out of the
-        // source entirely -- the probe exists to prove the PoW + Turnstile flow
-        // works end to end, which needs a real account.
-        buildConfigField(
-            "String",
-            "PROBE_USERNAME",
-            "\"${localProperty("PROBE_USERNAME", "")}\"",
-        )
-        buildConfigField(
-            "String",
-            "PROBE_PASSWORD",
-            "\"${localProperty("PROBE_PASSWORD", "")}\"",
-        )
+    // Ship only the locales the app is actually translated into.
+    //
+    // Without this, every AndroidX and Compose artefact's own translations are
+    // merged into the APK -- dozens of locales' worth of strings, plus the
+    // configuration splits they create. `resourceConfigurations` is deprecated in
+    // AGP 9 in favour of `androidResources.localeFilters`, which is what is used
+    // here; the values are BCP-47 tags, so "zh" matches values-zh.
+    androidResources {
+        localeFilters += listOf("en", "zh")
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+
+            // Credentials for the login probe, which only exists in this build
+            // type -- see app/src/debug/java/.../TurnstileProbeActivity.kt.
+            //
+            // They live here rather than in `defaultConfig` because a field
+            // declared there is generated for every variant, which would put
+            // these names in the release BuildConfig for a screen that the
+            // release build does not contain. Reading them from local.properties
+            // (git-ignored) keeps them out of the repository.
+            buildConfigField(
+                "String",
+                "PROBE_USERNAME",
+                "\"${localProperty("PROBE_USERNAME", "")}\"",
+            )
+            buildConfigField(
+                "String",
+                "PROBE_PASSWORD",
+                "\"${localProperty("PROBE_PASSWORD", "")}\"",
+            )
         }
         release {
             isMinifyEnabled = false
@@ -83,6 +117,15 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.create("release") {
+                    storeFile = rootProject.file(releaseStoreFile!!)
+                    storePassword = releaseStorePassword
+                    keyAlias = releaseKeyAlias
+                    keyPassword = releaseKeyPassword
+                }
+            }
         }
     }
 
