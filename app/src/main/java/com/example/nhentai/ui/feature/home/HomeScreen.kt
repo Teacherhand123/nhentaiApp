@@ -1,15 +1,18 @@
 package com.example.nhentai.ui.feature.home
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -17,10 +20,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -32,28 +39,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.nhentai.R
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
-import com.example.nhentai.ui.feature.search.SearchField
-import com.example.nhentai.ui.component.TopFloatingPill
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
@@ -68,13 +76,19 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
 @Composable
 fun HomeRoute(
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
-    /** Opens the search screen; the pill at the top is only an entry point. */
+    /** Opens the search screen; the button at the top is only an entry point. */
     onSearchClick: () -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // Whether the filter sheet is open. Local to the route: it is transient UI
+    // state with no meaning beyond this screen, and keeping it out of the view
+    // model means a rotation simply dismisses it rather than restoring a sheet
+    // over a grid that has since been reloaded.
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Survives leaving the composition.
     //
@@ -154,10 +168,12 @@ fun HomeRoute(
         }
     }
 
-    LaunchedEffect(viewModel) {
+    val homeMessages = homeMessageTexts()
+    LaunchedEffect(viewModel, homeMessages) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is HomeEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                is HomeEffect.ShowMessage ->
+                    snackbarHostState.showSnackbar(homeMessages.getValue(effect.message))
             }
         }
     }
@@ -173,6 +189,11 @@ fun HomeRoute(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
+        // The padding is discarded, not forgotten: its only real content is the
+        // bottom-bar height, which the NavHost in NhentaiApp already applies, and
+        // the grid reserves the pager's footprint through its own contentPadding.
+        @Suppress("UNUSED_EXPRESSION")
+        innerPadding
         HomeContent(
             uiState = uiState,
             onSearchClick = onSearchClick,
@@ -187,10 +208,21 @@ fun HomeRoute(
             onLast = viewModel::goToLastPage,
             onGoToPage = viewModel::goToPage,
             gridState = gridState,
-            // The tab row lives in the top inset and shares the chrome fraction
-            // with the bottom bar, so scrolling hides both together.
+            // The buttons ride with the bottom bar: one fraction, one animation,
+            // all of them out of the way while reading and all back on the way up.
             chromeFraction = chrome.fraction,
+            onFilterClick = { showFilterSheet = true },
         )
+
+        if (showFilterSheet) {
+            FeedFilterSheet(
+                initial = uiState.filter,
+                // The view model decides whether this changed anything; an
+                // untouched draft is a no-op rather than a reload.
+                onApply = viewModel::applyFilter,
+                onDismiss = { showFilterSheet = false },
+            )
+        }
     }
 }
 
@@ -207,7 +239,9 @@ private fun HomeContent(
     onGoToPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
+    /** 1f = shown, 0f = scrolled away. Shared with the bottom bar. */
     chromeFraction: Float = 1f,
+    onFilterClick: () -> Unit = {},
 ) {
     // Status-bar height in dp, read once per composition instead of applying an
     // inset modifier: the value is needed as a *number* to combine with the pill
@@ -216,15 +250,11 @@ private fun HomeContent(
         WindowInsets.statusBars.getTop(this).toDp()
     }
 
-    // Measured, not assumed.
-    //
-    // `SegmentedButton` enforces a 48dp touch target and adds its own padding, so
-    // its final height depends on the text scale and the platform version. A
-    // hard-coded guess silently became wrong (content slid under the pill) as soon
-    // as those changed. The pill now reports what it actually measures to.
-    // Seeded rather than 0: the first frame would otherwise reserve no space and
-    // the grid would jump once the real height arrived.
-    var pillHeight by remember { mutableStateOf(61.dp) }
+    // Measured, not assumed: the search button reports how far down its lower edge
+    // lands, and the grid reserves exactly that. Seeded with the status-bar inset
+    // plus the button's own offset rather than 0, so the first frame does not
+    // reserve nothing and then jump once the real height arrives.
+    var pillHeight by remember { mutableStateOf(SEARCH_BUTTON_SIZE + PILL_TOP_OVERLAP) }
 
     // Same treatment for the pager: measured instead of assumed.
     //
@@ -233,32 +263,47 @@ private fun HomeContent(
     // reported the real height one frame later.
     var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
 
+    Box(modifier = modifier.fillMaxSize()) {
     when {
         uiState.isLoading && uiState.galleries.isEmpty() -> {
-            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         }
 
         uiState.error != null && uiState.galleries.isEmpty() -> {
-            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 ErrorState(error = uiState.error, onRetry = onRetry)
             }
         }
 
         uiState.galleries.isEmpty() -> {
-            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                EmptyState(
-                    icon = Icons.Outlined.WifiOff,
-                    title = "No galleries",
-                    description = "Nothing came back for this page.",
-                    actionLabel = "Refresh",
-                    onAction = onRetry,
-                )
+            // A filter that matched nothing is not "nothing came back": the two
+            // need different advice, and only one of them is fixed by refreshing.
+            // Refresh here would re-issue the same query with the same lack of
+            // results, which looks broken.
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (uiState.hasActiveFilter) {
+                    EmptyState(
+                        icon = Icons.Outlined.FilterAlt,
+                        title = stringResource(R.string.home_empty_filter_title),
+                        description = stringResource(R.string.home_empty_filter_desc),
+                        actionLabel = stringResource(R.string.home_empty_filter_action),
+                        onAction = onFilterClick,
+                    )
+                } else {
+                    EmptyState(
+                        icon = Icons.Outlined.WifiOff,
+                        title = stringResource(R.string.home_empty_title),
+                        description = stringResource(R.string.home_empty_desc),
+                        actionLabel = stringResource(R.string.home_empty_action),
+                        onAction = onRetry,
+                    )
+                }
             }
         }
 
-        else -> Box(modifier = modifier.fillMaxSize()) {
+        else -> {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 state = gridState,
@@ -267,11 +312,11 @@ private fun HomeContent(
                     start = GRID_SPACING,
                     end = GRID_SPACING,
                     // The status-bar inset is always kept so no gallery lands under
-                    // the clock, and the pill's slot is its measured height. Neither
-                    // scales with the chrome any more: the tab switch is fixed, so
-                    // its space is fixed too. The overlap is added because the pill
-                    // is pushed down by that much.
-                    top = statusBarInset + PILL_TOP_OVERLAP + pillHeight,
+                    // the clock. [pillHeight] already contains the status-bar inset
+                    // and the gap under it -- the search button reports its full
+                    // offset from the top of the content -- so adding the inset
+                    // here as well would reserve it twice.
+                    top = maxOf(statusBarInset + PILL_TOP_OVERLAP, pillHeight),
                     // The scaffold already reserves the bottom bar and the system
                     // navigation area, so only the pager needs extra room — and it
                     // is the pager's *measured* footprint, not a constant.
@@ -307,18 +352,45 @@ private fun HomeContent(
                     )
                 }
             }
+        }
+    }
 
-            // Top chrome: the search entry point.
+            // Top chrome: the search and filter entry points.
             //
-            // Pinned above the grid and driven by the same `chromeFraction` as the
-            // bottom bar, so scrolling hides both and scrolling back brings both
-            // back. Not editable here -- tapping it opens the search screen, where
-            // typing and results live together.
-            HomeSearchPill(
-                onClick = onSearchClick,
-                onHeightChanged = { pillHeight = it },
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
+            // Two round buttons in the top-right corner rather than a full-width
+            // pill across the top. They stay pinned above the grid -- these are the
+            // ways into search and filtering from the whole feed, and a control that
+            // has to be scrolled back for would be worse than the space it costs --
+            // but they occupy a corner instead of a band, so the artwork reaches the
+            // top of the screen on the left.
+            //
+            // The funnel sits outermost because it changes what the feed *is*,
+            // where search opens a screen that replaces it; putting the destructive
+            // one nearest the edge keeps the two from being confused.
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd),
+                horizontalArrangement = Arrangement.spacedBy(BUTTON_GAP),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HomeRoundButton(
+                    icon = Icons.Outlined.FilterAlt,
+                    contentDescription = stringResource(R.string.home_filter_cd),
+                    onClick = onFilterClick,
+                    visibility = chromeFraction,
+                    onHeightChanged = { pillHeight = it },
+                    // A dot rather than a count: what matters at a glance is that
+                    // the feed is narrowed at all, and a number would invite the
+                    // question of what it counts.
+                    showBadge = uiState.hasActiveFilter,
+                )
+
+                HomeRoundButton(
+                    icon = Icons.Filled.Search,
+                    contentDescription = stringResource(R.string.nav_search),
+                    onClick = onSearchClick,
+                    visibility = chromeFraction,
+                )
+            }
 
             // The pager sits directly on top of the bottom navigation bar.
             //
@@ -343,65 +415,109 @@ private fun HomeContent(
                     // while the bar is shown, and it stays put as the bar fades.
                     .padding(bottom = 0.dp),
             )
-        }
     }
 }
 
 /**
- * Floating Latest/Popular switch, styled like [PageBar] so the two read as one
- * family of controls.
+ * Round button that opens the search screen.
  *
- * Scrolling down slides it up off the top edge; scrolling back up brings it in
- * from above. The offset is driven by the same `visibility` fraction as the
- * bottom bar, but the component is never removed from composition: an early
- * `return` would make it pop in and out instead of moving.
+ * It used to be a full-width pill containing a read-only copy of the search field.
+ * That read as an editable field that refused to accept typing, and it covered the
+ * artwork across the whole top of the screen. A round button says "an action"
+ * rather than "an input", costs a fraction of the space, and sits in the corner
+ * next to the content instead of on top of it.
+ *
+ * The height is reported upward so the grid reserves exactly what this occupies
+ * rather than a guess at it.
  */
 @Composable
-private fun HomeSearchPill(
+private fun HomeRoundButton(
+    icon: ImageVector,
+    contentDescription: String,
     onClick: () -> Unit,
-    onHeightChanged: (Dp) -> Unit,
+    /** 1f = fully shown, 0f = scrolled away. */
+    visibility: Float,
     modifier: Modifier = Modifier,
+    onHeightChanged: (Dp) -> Unit = {},
+    /** Draws a small accent dot when the control has something to report. */
+    showBadge: Boolean = false,
 ) {
     val density = LocalDensity.current
 
-    // Measured height, reported upward so the grid reserves exactly this much
-    // space rather than a guess at it.
     var measuredHeight by remember { mutableStateOf(0.dp) }
 
-    // Fixed in place, like Home's tab switch was: it is the entry point to search
-    // from the whole feed, and a field that has to be scrolled back for is worse
-    // than the small amount of screen it costs.
+    // The same "air under the status bar" the pill had, so the control does not
+    // start flush against the scrim's lower edge and read as one block with it.
     //
-    // Pushed down by [PILL_TOP_OVERLAP] so there is a little air between the pill
-    // and the status bar rather than the pill starting flush against it.
-    TopFloatingPill(
-        modifier = modifier
-            // Inset by the same amount as the grid's content, so the pill's edges
-            // line up with the cards below it. Filling the screen width made it
-            // wider than the artwork by exactly that inset on each side, which
-            // looked like a mistake rather than a choice.
-            .padding(horizontal = GRID_SPACING)
-            .fillMaxWidth()
-            .onSizeChanged { size ->
-                val height = with(density) { size.height.toDp() }
-                if (height != measuredHeight) {
-                    measuredHeight = height
-                    onHeightChanged(height)
+    // Read rather than applied through `windowInsetsPadding`: the offset is also
+    // needed as a number for the slide below, and a modifier cannot be combined
+    // with a translated parent.
+    val topOffset = with(density) { WindowInsets.statusBars.getTop(this).toDp() } +
+        PILL_TOP_OVERLAP
+
+    // Sliding up and fading out together, driven by the same fraction the bottom
+    // bar uses, so the two move as one system rather than as two controls that
+    // happen to animate at the same time. A small overshoot sends it just past
+    // the screen edge so no sliver is left hanging under the status bar once it
+    // is fully hidden.
+    val slide = with(density) { (SEARCH_BUTTON_SIZE + PILL_SLIDE_OVERSHOOT).toPx() }
+    val translation = -slide * (1f - visibility.coerceIn(0f, 1f))
+
+    Box(modifier = modifier.padding(top = topOffset)) {
+        Surface(
+            modifier = Modifier
+                .size(SEARCH_BUTTON_SIZE)
+                .graphicsLayer {
+                    translationY = translation
+                    alpha = visibility.coerceIn(0f, 1f)
                 }
-            },
-        extraTopPadding = PILL_TOP_OVERLAP,
-    ) {
-        // Reuses the search screen's field in its read-only form: same pill, same
-        // placeholder, but a tap opens the search screen instead of typing here.
-        // No horizontal padding of its own -- the pill already carries it.
-        SearchField(
-            value = TextFieldValue(""),
-            onValueChange = {},
-            tokens = emptyList(),
-            onClear = {},
-            readOnly = true,
-            onReadOnlyClick = onClick,
-        )
+                .onSizeChanged { size ->
+                    val height = with(density) { size.height.toDp() } + topOffset
+                    if (height != measuredHeight) {
+                        measuredHeight = height
+                        onHeightChanged(height)
+                    }
+                },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = SEARCH_BUTTON_ALPHA),
+            tonalElevation = SEARCH_BUTTON_TONAL_ELEVATION,
+            shadowElevation = SEARCH_BUTTON_SHADOW_ELEVATION,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        // A circular ripple would be clipped to the square bounds
+                        // of this box; an unbounded one spills past the circle's
+                        // edge, which is what makes it read as a circle.
+                        indication = androidx.compose.material3.ripple(
+                            bounded = false,
+                            radius = SEARCH_BUTTON_SIZE / 2,
+                        ),
+                        onClick = onClick,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(BUTTON_ICON_SIZE),
+                )
+            }
+        }
+
+        // Drawn outside the button's surface so it is not clipped by the circle.
+        if (showBadge) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .graphicsLayer { alpha = visibility.coerceIn(0f, 1f) }
+                    .size(BADGE_SIZE)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
     }
 }
 
@@ -415,14 +531,58 @@ private fun HomeSearchPill(
 private val GRID_SPACING = 12.dp
 
 /**
- * Air between the status bar and the tab pill.
+ * Air between the status bar and the button row, and the button diameter.
  *
- * The pill previously started immediately below the status bar inset, which put its
- * top edge right against the scrim's lower edge -- the two read as one block rather
- * than as a pill floating over the artwork. A little padding separates them without
- * pushing the control far enough down to feel detached from the top of the screen.
+ * Both live in [HomeChrome] because the filter popup positions itself against
+ * this row and must not keep a second copy of the numbers.
  */
-private val PILL_TOP_OVERLAP = 10.dp
+private val PILL_TOP_OVERLAP: Dp get() = HomeChrome.TopOverlap
+private val SEARCH_BUTTON_SIZE: Dp get() = HomeChrome.ButtonSize
+private val BUTTON_GAP: Dp get() = HomeChrome.ButtonGap
+
+/** Icon size inside a round button; leaves a comfortable ring of surface. */
+private val BUTTON_ICON_SIZE = 22.dp
+
+/** Diameter of the "something is filtered" dot. */
+private val BADGE_SIZE = 10.dp
+
+/**
+ * How far past its own height the button travels when hidden.
+ *
+ * Without this the control stops exactly at its resting top edge, leaving a
+ * hairline of the circle under the status bar. A few dp of overshoot sends it
+ * cleanly off screen; the slide is short enough that the extra distance is not
+ * perceptible.
+ */
+private val PILL_SLIDE_OVERSHOOT = 8.dp
+
+/**
+ * Opacity of the button's surface.
+ *
+ * Nearly opaque, matching the page bar and the old pill: enough of the artwork
+ * shows through that the button feels attached to the page rather than pasted on,
+ * while the magnifier stays legible over a light cover.
+ */
+private const val SEARCH_BUTTON_ALPHA = 0.94f
+
+private val SEARCH_BUTTON_TONAL_ELEVATION = 3.dp
+private val SEARCH_BUTTON_SHADOW_ELEVATION = 6.dp
+
+/**
+ * The failure notices, as text.
+ *
+ * Resolved in one pass so a notice that arrives mid-rebuild still comes out in a
+ * single language, rather than half the old one and half the new.
+ */
+@Composable
+private fun homeMessageTexts(): Map<HomeMessage, String> = mapOf(
+    HomeMessage.RateLimited to stringResource(R.string.err_rate_limited_short),
+    HomeMessage.NoConnection to stringResource(R.string.err_no_connection),
+    HomeMessage.PageMissing to stringResource(R.string.err_page_missing),
+    // ErrorState above already says what went wrong in full; the snackbar only
+    // repeats that something did.
+    HomeMessage.Generic to stringResource(R.string.err_title_unknown),
+)
 
 @Composable
 private fun ConfigErrorBanner(
@@ -442,12 +602,12 @@ private fun ConfigErrorBanner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Using fallback image servers. ${error.message}",
+                text = stringResource(R.string.home_config_fallback, error.message),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f),
             )
             androidx.compose.material3.TextButton(onClick = onRetry) {
-                Text("Retry")
+                Text(stringResource(R.string.home_config_retry))
             }
         }
     }

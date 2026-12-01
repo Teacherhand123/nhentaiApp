@@ -2,9 +2,14 @@ package com.example.nhentai.ui.feature.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.nhentai.data.preferences.FeedFilterPreferences
 import com.example.nhentai.data.remote.ApiException
+import com.example.nhentai.domain.model.FeedFilter
+import com.example.nhentai.domain.model.Gallery
+import com.example.nhentai.domain.model.Paged
 import com.example.nhentai.domain.repository.ConfigRepository
 import com.example.nhentai.domain.repository.GalleryRepository
+import com.example.nhentai.domain.repository.GallerySortOrder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -21,15 +26,23 @@ import javax.inject.Inject
  * Home screen: one page of galleries at a time, with explicit navigation.
  *
  * Pagination is deliberate rather than infinite-scroll. The API is offset-paged
- * over ~664k galleries, so continuous scrolling shifts the window between page
+ * over thousands of pages, so continuous scrolling shifts the window between page
  * loads and the same gallery can appear twice. One page per request keeps the
- * result addressable: the user always knows which page they are on, and going
- * back to a page shows exactly what it showed before.
+ * result addressable: the user always knows which page they are on, and going back
+ * to a page shows exactly what it showed before.
+ *
+ * # The feed filter
+ *
+ * The feed is driven by a [FeedFilter] that persists across launches. Its state
+ * lives here rather than in the sheet, so the sheet is a pure editor: it is handed
+ * a draft, the user changes it, and only a *different* draft is committed. See
+ * [applyFilter] for why the comparison matters.
  */
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
     private val configRepository: ConfigRepository,
+    private val filterPreferences: FeedFilterPreferences,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -43,7 +56,14 @@ class HomeViewModel @Inject constructor(
 
     init {
         loadConfig()
-        loadPage(page = 1)
+        // Order matters: the stored filter decides what the first request asks
+        // for. Loading it first means the feed never flashes an unfiltered page
+        // before switching to the filtered one.
+        viewModelScope.launch {
+            val stored = filterPreferences.current()
+            _uiState.update { it.copy(filter = stored, isFilterLoaded = true) }
+            loadPage(page = 1)
+        }
     }
 
     private fun loadConfig() {
@@ -60,8 +80,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** Loads [page], cancelling any request already in flight. */
+    /**
+     * Loads [page], cancelling any request already in flight.
+     *
+     * The request is chosen from the *current* filter: an unfiltered feed asks the
+     * listing endpoint, a filtered one asks `/search`. Both are paginated the same
+     * way, so the page bar does not care which was used.
+     */
     fun loadPage(page: Int) {
+        if (!_uiState.value.isFilterLoaded) return
+
         val target = page.coerceIn(1, _uiState.value.totalPages.coerceAtLeast(1))
         if (pageJob?.isActive == true && target == _uiState.value.currentPage) return
 
@@ -80,11 +108,10 @@ class HomeViewModel @Inject constructor(
             )
         }
 
+        val filter = state.filter
+
         pageJob = viewModelScope.launch {
-            val result = galleryRepository.getLatestGalleries(
-                page = target,
-                perPage = PAGE_SIZE,
-            )
+            val result = fetchPage(filter, target)
 
             result.fold(
                 onSuccess = { paged ->
@@ -108,18 +135,44 @@ class HomeViewModel @Inject constructor(
                             error = error,
                         )
                     }
-                    _effects.send(HomeEffect.ShowMessage(error.userMessage()))
+                    _effects.send(HomeEffect.ShowMessage(error.toEffect()))
                 },
             )
         }
     }
 
+    /**
+     * Fetches one page for [filter].
+     *
+     * Two different endpoints, one shape: the unfiltered feed is the plain listing,
+     * and anything narrower goes through search, which is the only endpoint that
+     * accepts all four filters together. Going through search for a sort-only
+     * filter is not a wasted abstraction -- `/search` is where `popular-today` and
+     * friends live for arbitrary listings.
+     */
+    private suspend fun fetchPage(
+        filter: FeedFilter,
+        page: Int,
+    ): Result<Paged<Gallery>> {
+        val query = filter.toSearchQuery()
+
+        // No query terms: this is the ordinary listing, whatever the sort is.
+        //
+        // Deliberately not `/search` with an empty `query` -- the endpoint requires
+        // the parameter and answers 422 for a blank one, so a sort-only filter
+        // would fail rather than return anything. The listing endpoint has its own
+        // ascending/descending variant, but its sort values are pinned to `date`,
+        // which is the only ordering this endpoint supports.
+        if (query.isBlank()) {
+            return galleryRepository.getLatestGalleries(page = page, perPage = PAGE_SIZE)
+        }
+
+        return galleryRepository.search(query = query, sort = filter.sort, page = page)
+    }
+
     fun goToNextPage() = _uiState.value.let { loadPage(it.currentPage + 1) }
-
     fun goToPreviousPage() = _uiState.value.let { loadPage(it.currentPage - 1) }
-
     fun goToFirstPage() = loadPage(1)
-
     fun goToLastPage() = loadPage(_uiState.value.totalPages)
 
     /** Jumps to a page the user typed. Already range-checked by the caller. */
@@ -138,19 +191,73 @@ class HomeViewModel @Inject constructor(
         loadConfig()
     }
 
-    private fun ApiException.userMessage(): String = when (this) {
-        is ApiException.RateLimited -> "Rate limited. Try again shortly."
-        is ApiException.Network -> "No connection."
-        is ApiException.NotFound -> "That page does not exist."
-        else -> message
+    /**
+     * Commits a filter the sheet produced.
+     *
+     * # Why the comparison is here and not in the sheet
+     *
+     * The sheet commits on every dismissal, including a dismissal where nothing
+     * was touched -- tapping the scrim, or the back gesture. Re-querying then would
+     * spend a request (against a 10/min anonymous budget) and, worse, throw away
+     * the page the user was on for results that would be identical.
+     *
+     * So an unchanged filter is a no-op, and a changed one resets to page 1 because
+     * page 40 of the old result set means nothing in the new one.
+     */
+    fun applyFilter(filter: FeedFilter) {
+        val current = _uiState.value.filter
+        if (filter == current) return
+
+        // Persistence is *not* fire-and-forget.
+        //
+        // Saving in an un-awaited launch lost the write: the sheet closes and the
+        // screen may be torn down in the same frame, which cancels the view
+        // model's scope before the DataStore edit reaches disk. The filter then
+        // applied once and vanished on the next launch.
+        viewModelScope.launch { filterPreferences.save(filter) }
+
+        _uiState.update { it.copy(filter = filter) }
+
+        // A new result set starts at page 1, and the grid is about to be replaced,
+        // so this is a first load rather than a page jump.
+        _uiState.update { it.copy(galleries = emptyList(), currentPage = 1, totalPages = 1) }
+        loadPage(1)
+    }
+
+    /** Clears every filter but the sort, restoring the plain newest-first feed. */
+    fun resetFilter() = applyFilter(FeedFilter(sort = _uiState.value.filter.sort))
+
+    private fun ApiException.toEffect(): HomeMessage = when (this) {
+        is ApiException.RateLimited -> HomeMessage.RateLimited
+        is ApiException.Network -> HomeMessage.NoConnection
+        is ApiException.NotFound -> HomeMessage.PageMissing
+        // Anything else already has a headline and an explanation on screen via
+        // ErrorState; repeating the raw `message` in a snackbar would just be the
+        // same sentence twice.
+        else -> HomeMessage.Generic
     }
 
     private companion object {
         /**
-         * The API accepts up to 100 per page. Larger pages mean fewer requests
-         * for the same browsing distance, and this screen no longer accumulates
-         * pages, so the only cost is a slightly bigger single response.
+         * The API accepts up to 100 per page. Larger pages mean fewer requests for
+         * the same browsing distance, and this screen no longer accumulates pages,
+         * so the only cost is a slightly bigger single response.
          */
         const val PAGE_SIZE = 60
     }
 }
+
+/**
+ * Sort options offered in the sheet, in the order they are listed.
+ *
+ * A plain list of the enum rather than `Pair<GallerySortOrder, String>`: the
+ * labels are now string resources, and a view model is not the place to resolve
+ * them. The sheet maps each entry through `feedLabel()`.
+ */
+val FeedSortOptions: List<GallerySortOrder> = listOf(
+    GallerySortOrder.DATE,
+    GallerySortOrder.POPULAR_TODAY,
+    GallerySortOrder.POPULAR_WEEK,
+    GallerySortOrder.POPULAR_MONTH,
+    GallerySortOrder.POPULAR,
+)
