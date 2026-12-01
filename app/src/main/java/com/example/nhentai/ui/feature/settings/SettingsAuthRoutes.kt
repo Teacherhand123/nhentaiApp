@@ -7,12 +7,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.nhentai.R
 import com.example.nhentai.ui.feature.settings.account.AccountViewModel
 import com.example.nhentai.ui.feature.settings.account.AuthFormScreen
 import com.example.nhentai.ui.feature.settings.account.RegisterFields
 import com.example.nhentai.ui.feature.settings.account.SignInFields
+import com.example.nhentai.ui.feature.settings.account.text
 
 /**
  * Sign-in destination.
@@ -42,12 +45,14 @@ fun SettingsSignInRoute(
         if (isSignedIn) onSignedIn()
     }
 
+    val title = stringResource(R.string.auth_title_sign_in)
+
     AuthFormScreen(
         modifier = modifier,
-        title = "Sign in",
-        submitLabel = "Sign in",
+        title = title,
+        submitLabel = title,
         isBusy = uiState.isBusy,
-        error = uiState.error,
+        error = uiState.error?.text(),
         siteKey = siteKey,
         siteKeyError = siteKeyError,
         onSubmit = { token -> viewModel.signIn(username, password, token) },
@@ -85,12 +90,20 @@ fun SettingsRegisterRoute(
     // spending one on a typo is a bad trade.
     val mismatch = confirmPassword.isNotEmpty() && password != confirmPassword
 
+    // The local check wins over a server error: they cannot both be right, and
+    // the mismatch is the one the user can fix right here.
+    val error = if (mismatch) {
+        stringResource(R.string.auth_err_password_mismatch)
+    } else {
+        uiState.error?.text()
+    }
+
     AuthFormScreen(
         modifier = modifier,
-        title = "Create account",
-        submitLabel = "Register",
+        title = stringResource(R.string.auth_title_register),
+        submitLabel = stringResource(R.string.action_register),
         isBusy = uiState.isBusy,
-        error = if (mismatch) "Passwords do not match." else uiState.error,
+        error = error,
         siteKey = siteKey,
         siteKeyError = siteKeyError,
         onSubmit = { token -> viewModel.register(username, email, password, token) },

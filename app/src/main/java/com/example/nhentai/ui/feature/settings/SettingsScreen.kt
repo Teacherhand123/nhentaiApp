@@ -22,15 +22,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.BuildConfig
+import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
+import com.example.nhentai.ui.common.LanguageViewModel
 import com.example.nhentai.ui.feature.settings.account.AccountEffect
 import com.example.nhentai.ui.feature.settings.account.AccountViewModel
+import com.example.nhentai.ui.feature.settings.account.accountMessageTexts
 import com.example.nhentai.ui.feature.settings.components.SettingsSection
 import com.example.nhentai.ui.feature.settings.sections.AccountSettingsSection
 import com.example.nhentai.ui.feature.settings.sections.PersonalizationSettingsSection
@@ -65,6 +69,7 @@ fun SettingsRoute(
     storageViewModel: StorageViewModel = hiltViewModel(),
     readerPreferences: ReaderPreferences = hiltViewModel<SettingsPreferencesHolder>().preferences,
     themeViewModel: ThemeViewModel = hiltViewModel(),
+    languageViewModel: LanguageViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val storageState by storageViewModel.uiState.collectAsStateWithLifecycle()
@@ -75,6 +80,10 @@ fun SettingsRoute(
     // activity's ViewModelStore, so changing the accent here redraws the whole app
     // rather than only this screen.
     val themeSettings by themeViewModel.settings.collectAsStateWithLifecycle()
+
+    // And the same is true of the language: writing through this instance is what
+    // makes the root recompose with a new `LocalConfiguration`.
+    val language by languageViewModel.language.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -94,18 +103,25 @@ fun SettingsRoute(
         }
     }
 
-    LaunchedEffect(viewModel) {
+    val accountMessages = accountMessageTexts()
+    LaunchedEffect(viewModel, accountMessages) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is AccountEffect.Message -> snackbarHostState.showSnackbar(effect.message)
+                is AccountEffect.Message ->
+                    snackbarHostState.showSnackbar(accountMessages.getValue(effect.message))
             }
         }
     }
 
-    LaunchedEffect(storageViewModel) {
+    // The message is resolved here, not in the view model: the snackbar is shown
+    // in whatever language is selected at the moment it appears, which a finished
+    // string baked in the view model could not promise.
+    val storageMessages = storageMessageTexts()
+    LaunchedEffect(storageViewModel, storageMessages) {
         storageViewModel.effects.collect { effect ->
             when (effect) {
-                is StorageEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                is StorageEffect.ShowMessage ->
+                    snackbarHostState.showSnackbar(storageMessages.getValue(effect.message))
             }
         }
     }
@@ -147,9 +163,11 @@ fun SettingsRoute(
             PersonalizationSettingsSection(
                 settings = readerSettings,
                 theme = themeSettings,
+                language = language,
                 onAccentChange = themeViewModel::setAccent,
                 onThemeModeChange = themeViewModel::setMode,
                 onNeutralSurfacesChange = themeViewModel::setNeutralSurfaces,
+                onLanguageChange = languageViewModel::setLanguage,
                 onPrefetchOnWifiOnlyChange = { enabled ->
                     scope.launch { readerPreferences.setPrefetchOnWifiOnly(enabled) }
                 },
@@ -167,10 +185,10 @@ fun SettingsRoute(
                 onManageDownloads = onManageDownloads,
             )
 
-            SettingsSection(title = "About") {
+            SettingsSection(title = stringResource(R.string.settings_section_about)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        "Version ${BuildConfig.VERSION_NAME}",
+                        stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -215,9 +233,25 @@ internal fun rememberCaptchaSiteKey(
     LaunchedEffect(Unit) {
         viewModel.captchaSiteKey().fold(
             onSuccess = { siteKey = it },
-            onFailure = { error = it.message ?: "Verification unavailable" },
+            onFailure = { error = it.message },
         )
     }
 
     return siteKey to error
 }
+
+/**
+ * Turns each [StorageMessage] into the text for its snackbar.
+ *
+ * Built once per composition as a whole map rather than resolved per event: the
+ * `stringResource` calls have to happen during composition, and an effect that
+ * fired while the screen was rebuilt in another language would otherwise have a
+ * mix of the two.
+ */
+@Composable
+private fun storageMessageTexts(): Map<StorageMessage, String> = mapOf(
+    StorageMessage.CacheCleared to stringResource(R.string.storage_msg_cache_cleared),
+    StorageMessage.ProgressCleared to stringResource(R.string.storage_msg_progress_cleared),
+    StorageMessage.DownloadsDeleted to stringResource(R.string.storage_msg_downloads_deleted),
+    StorageMessage.DeleteDownloadsFailed to stringResource(R.string.storage_err_delete_downloads),
+)

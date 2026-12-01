@@ -143,7 +143,7 @@ class StorageViewModel @Inject constructor(
             }
 
             measure()
-            _effects.send(StorageEffect.ShowMessage("Image cache cleared"))
+            _effects.send(StorageEffect.ShowMessage(StorageMessage.CacheCleared))
         }
     }
 
@@ -158,7 +158,7 @@ class StorageViewModel @Inject constructor(
             _uiState.update { it.copy(isBusy = true) }
             readingProgress.clearAll()
             measure()
-            _effects.send(StorageEffect.ShowMessage("Reading progress cleared"))
+            _effects.send(StorageEffect.ShowMessage(StorageMessage.ProgressCleared))
         }
     }
 
@@ -170,8 +170,8 @@ class StorageViewModel @Inject constructor(
             _effects.send(
                 StorageEffect.ShowMessage(
                     result.fold(
-                        onSuccess = { "All downloads deleted" },
-                        onFailure = { it.message ?: "Could not delete downloads" },
+                        onSuccess = { StorageMessage.DownloadsDeleted },
+                        onFailure = { StorageMessage.DeleteDownloadsFailed },
                     ),
                 ),
             )
@@ -180,5 +180,21 @@ class StorageViewModel @Inject constructor(
 }
 
 sealed interface StorageEffect {
-    data class ShowMessage(val message: String) : StorageEffect
+    data class ShowMessage(val message: StorageMessage) : StorageEffect
+}
+
+/**
+ * The outcomes the storage section can report.
+ *
+ * A closed type rather than a finished sentence: the view model has no context and
+ * no business producing user-facing text, so it states *what happened* and the
+ * snackbar host turns that into a string resource in whatever language is
+ * selected. A message captured as a `String` here would be frozen in the language
+ * that was current when the action ran.
+ */
+enum class StorageMessage {
+    CacheCleared,
+    ProgressCleared,
+    DownloadsDeleted,
+    DeleteDownloadsFailed,
 }

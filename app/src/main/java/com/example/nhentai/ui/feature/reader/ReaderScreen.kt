@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -44,6 +46,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -52,8 +55,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.domain.model.GalleryPage
+import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 
 /**
@@ -76,10 +81,14 @@ fun ReaderRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(viewModel) {
+    // The one failure this screen can report itself. Static per composition, so
+    // it follows the selected language rather than the one in force when the
+    // message was created.
+    val readerMessage = stringResource(R.string.reader_err_download_gone)
+    LaunchedEffect(viewModel, readerMessage) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is ReaderEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                is ReaderEffect.ShowMessage -> snackbarHostState.showSnackbar(readerMessage)
             }
         }
     }
@@ -91,6 +100,22 @@ fun ReaderRoute(
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(color = Color.White)
+            }
+        }
+
+        uiState.isDownloadMissing && !uiState.hasPages -> {
+            Box(
+                modifier = modifier.fillMaxSize().background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                // The same empty state the network failures use, but built from a
+                // resource: the pages are gone from disk, which is not a server
+                // error and has a fixed explanation.
+                EmptyState(
+                    icon = Icons.Outlined.Delete,
+                    title = stringResource(R.string.reader_err_download_gone),
+                    description = null,
+                )
             }
         }
 
@@ -392,7 +417,7 @@ private fun ReaderPageContent(
             .size(decodeWidthPx)
             .crossfade(true)
             .build(),
-        contentDescription = "Page ${page.number}",
+        contentDescription = stringResource(R.string.reader_cd_page_number, page.number),
         // Fit, not FillWidth: the box already has the page's exact proportions,
         // so Fit maps the bitmap onto it 1:1 with no cropping. FillWidth would
         // still work here, but Fit is the honest description of what happens and

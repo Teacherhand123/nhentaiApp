@@ -5,9 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -39,6 +37,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -47,7 +46,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.nhentai.R
 import com.example.nhentai.domain.repository.GallerySortOrder
+import com.example.nhentai.ui.common.searchLabel
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.ui.component.PageBar
@@ -195,11 +196,11 @@ private fun SearchContent(
         WindowInsets.statusBars.getTop(density).toDp()
     }
 
-    // Height of the gesture bar. Needed because this screen's page bar is not
-    // inside the Scaffold's inset content area the way Home's is.
-    val navigationBarInset = WindowInsets.navigationBars
-        .asPaddingValues()
-        .calculateBottomPadding()
+    // No navigation-bar inset is read here. This screen is a destination inside
+    // NhentaiApp's NavHost, whose `modifier` already subtracts the bottom-bar
+    // padding, so the gesture bar is accounted for one level up. Reading
+    // `navigationBars` here as well would subtract it twice and float the page bar
+    // above the navigation area.
 
     // Sorting only means something once there are results to order.
     val showSortRow = uiState.hasSearched && !uiState.hasSyntaxError
@@ -319,9 +320,9 @@ private fun Results(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Search syntax", style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.search_syntax_title), style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Tap an example to add it to the query.",
+                    stringResource(R.string.search_syntax_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -330,7 +331,7 @@ private fun Results(
         }
 
         uiState.hasSyntaxError -> {
-            CentredMessage("Fix the highlighted term to search.", topInset)
+            CentredMessage(stringResource(R.string.search_fix_term), topInset)
         }
 
         uiState.isLoading -> {
@@ -349,9 +350,13 @@ private fun Results(
             ) {
                 EmptyState(
                     icon = Icons.Outlined.SearchOff,
-                    title = "Search failed",
+                    title = stringResource(R.string.search_failed_title),
+                    // The raw exception message: it is whatever the server said,
+                    // and ErrorState's own phrasing is not what this screen is
+                    // showing -- this is a search-specific empty state with a
+                    // retry button, not a generic failure view.
                     description = uiState.error.message,
-                    actionLabel = "Retry",
+                    actionLabel = stringResource(R.string.action_retry),
                     onAction = onRetry,
                 )
             }
@@ -364,8 +369,11 @@ private fun Results(
             ) {
                 EmptyState(
                     icon = Icons.Outlined.SearchOff,
-                    title = "No results",
-                    description = "Nothing matched \"${uiState.activeQuery}\".",
+                    title = stringResource(R.string.search_no_results_title),
+                    description = stringResource(
+                        R.string.search_no_results_desc,
+                        uiState.activeQuery,
+                    ),
                 )
             }
         }
@@ -422,12 +430,15 @@ private fun SortRow(
     onSelect: (GallerySortOrder) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The five options, in order. Labels come from `searchLabel()`, which is the
+    // abbreviated form: the pill has five buttons across and "This week" does not
+    // fit where "Week" does.
     val options = listOf(
-        GallerySortOrder.DATE to "Newest",
-        GallerySortOrder.POPULAR_TODAY to "Today",
-        GallerySortOrder.POPULAR_WEEK to "Week",
-        GallerySortOrder.POPULAR_MONTH to "Month",
-        GallerySortOrder.POPULAR to "All time",
+        GallerySortOrder.DATE,
+        GallerySortOrder.POPULAR_TODAY,
+        GallerySortOrder.POPULAR_WEEK,
+        GallerySortOrder.POPULAR_MONTH,
+        GallerySortOrder.POPULAR,
     )
 
     FloatingPill(modifier = modifier.fillMaxWidth()) {
@@ -438,7 +449,7 @@ private fun SortRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items(options.size) { index ->
-                val (option, label) = options[index]
+                val option = options[index]
                 val isSelected = option == selected
                 TextButton(
                     onClick = { onSelect(option) },
@@ -452,7 +463,7 @@ private fun SortRow(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        label,
+                        option.searchLabel(),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         textDecoration = if (isSelected) TextDecoration.Underline else null,

@@ -18,7 +18,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 import com.example.nhentai.domain.model.AuthState
 import com.example.nhentai.domain.model.CurrentUser
 import com.example.nhentai.ui.feature.settings.account.AuthUiState
@@ -44,7 +46,7 @@ fun AccountSettingsSection(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsSection(title = "Account", modifier = modifier) {
+    SettingsSection(title = stringResource(R.string.settings_section_account), modifier = modifier) {
         when (val authState = state.authState) {
             // Still validating a stored token: show a placeholder rather than the
             // signed-out prompt, which would flash and then disappear.
@@ -84,7 +86,7 @@ private fun CheckingRow() {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CircularProgressIndicator(Modifier.size(18.dp))
-        Text("Checking account\u2026", style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.account_checking), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -99,21 +101,27 @@ private fun SignedOutContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            if (sessionExpired) "Your session ended" else "Not signed in",
+            stringResource(
+                if (sessionExpired) R.string.account_session_ended else R.string.account_not_signed_in,
+            ),
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
-            if (sessionExpired) {
-                "Sign in again to keep syncing favourites, comments and your blacklist."
-            } else {
-                "Sign in to sync favourites, comment, and keep your blacklist across devices."
-            },
+            stringResource(
+                if (sessionExpired) {
+                    R.string.account_session_ended_desc
+                } else {
+                    R.string.account_signed_out_desc
+                },
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onSignInClick) { Text("Sign in") }
-            OutlinedButton(onClick = onRegisterClick) { Text("Register") }
+            Button(onClick = onSignInClick) { Text(stringResource(R.string.action_sign_in)) }
+            OutlinedButton(onClick = onRegisterClick) {
+                Text(stringResource(R.string.action_register))
+            }
         }
     }
 }
@@ -138,7 +146,7 @@ private fun SignedInContent(
             Column {
                 Text(user.username, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "ID ${user.id}",
+                    stringResource(R.string.account_id, user.id),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -148,7 +156,7 @@ private fun SignedInContent(
         SettingsDivider()
 
         SettingsRow(
-            title = "Signed-in devices",
+            title = stringResource(R.string.settings_signed_in_devices),
             icon = Icons.Outlined.Devices,
             onClick = onSessionsClick,
         )
@@ -156,7 +164,7 @@ private fun SignedInContent(
         SettingsDivider()
 
         SettingsRow(
-            title = "API keys",
+            title = stringResource(R.string.settings_api_keys),
             icon = Icons.Outlined.Key,
             onClick = onApiKeysClick,
         )
@@ -164,7 +172,7 @@ private fun SignedInContent(
         SettingsDivider()
 
         SettingsRow(
-            title = "Sign out",
+            title = stringResource(R.string.action_sign_out),
             icon = Icons.AutoMirrored.Filled.Logout,
             enabled = !isBusy,
             onClick = onSignOut,

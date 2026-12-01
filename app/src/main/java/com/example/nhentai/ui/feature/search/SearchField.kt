@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 import com.example.nhentai.domain.search.SearchToken
 import com.example.nhentai.domain.search.SearchTokenKind
 import com.example.nhentai.domain.search.TokenValidity
@@ -96,7 +98,7 @@ fun SearchField(
                 // can raise the keyboard over a screen that has no results area.
                 // Rendering the placeholder as a label avoids the whole question.
                 Text(
-                    text = value.text.ifEmpty { "Search — artist:name, pages:>10" },
+                    text = value.text.ifEmpty { stringResource(R.string.search_placeholder_short) },
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (value.text.isEmpty()) {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -125,7 +127,7 @@ fun SearchField(
                     decorationBox = { inner ->
                         if (value.text.isEmpty()) {
                             Text(
-                                "Search — try artist:name or pages:>10",
+                                stringResource(R.string.search_placeholder),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -141,7 +143,7 @@ fun SearchField(
                 IconButton(onClick = onClear) {
                     Icon(
                         Icons.Filled.Clear,
-                        contentDescription = "Clear search",
+                        contentDescription = stringResource(R.string.search_cd_clear),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -200,14 +202,27 @@ fun colourFor(token: SearchToken, colours: SearchTokenColours): SpanStyle {
     return if (token.negated) SpanStyle(color = colours.negated) else SpanStyle(color = base)
 }
 
-/** Human-readable explanation of a syntax problem. */
-fun messageFor(error: com.example.nhentai.domain.search.TokenError): String = when (error) {
-    com.example.nhentai.domain.search.TokenError.UnclosedQuote -> "Missing closing quote"
-    com.example.nhentai.domain.search.TokenError.EmptyPhrase -> "Empty phrase"
-    com.example.nhentai.domain.search.TokenError.MissingValue -> "Missing value after the colon"
-    com.example.nhentai.domain.search.TokenError.NotANumber -> "Expected a number"
-    com.example.nhentai.domain.search.TokenError.BadDateUnit -> "Date unit must be d, w, m or y"
-}
+/**
+ * Human-readable explanation of a syntax problem.
+ *
+ * `@Composable` because the wording is a resource: the parser is pure and stays
+ * pure, and the message is built where the locale is known. The parser's own
+ * [com.example.nhentai.domain.search.TokenError] cases are the vocabulary; this is
+ * the only place that turns them into words.
+ */
+@Composable
+fun messageFor(error: com.example.nhentai.domain.search.TokenError): String = stringResource(
+    when (error) {
+        com.example.nhentai.domain.search.TokenError.UnclosedQuote ->
+            R.string.search_err_unclosed_quote
+        com.example.nhentai.domain.search.TokenError.EmptyPhrase -> R.string.search_err_empty_phrase
+        com.example.nhentai.domain.search.TokenError.MissingValue ->
+            R.string.search_err_missing_value
+        com.example.nhentai.domain.search.TokenError.NotANumber -> R.string.search_err_not_a_number
+        com.example.nhentai.domain.search.TokenError.BadDateUnit ->
+            R.string.search_err_bad_date_unit
+    },
+)
 
 /**
  * Example queries shown while the field is empty.

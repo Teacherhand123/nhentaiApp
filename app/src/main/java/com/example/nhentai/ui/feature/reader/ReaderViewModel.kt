@@ -98,10 +98,15 @@ class ReaderViewModel @Inject constructor(
                     // The folder is gone or unreadable -- the download was deleted
                     // while this gallery was open, most likely. That is a real
                     // failure, and the only honest thing to show.
+                    //
+                    // A `NotFound` with no message: the screen renders this case
+                    // from a resource ("This download is gone"), so any text put
+                    // here would never be read -- and could not be translated.
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            error = ApiException.NotFound("This download is gone"),
+                            error = null,
+                            isDownloadMissing = true,
                         )
                     }
                 } else {
@@ -215,7 +220,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun showMessage(message: String) {
-        viewModelScope.launch { _effects.send(ReaderEffect.ShowMessage(message)) }
+        viewModelScope.launch { _effects.send(ReaderEffect.ShowMessage) }
     }
 
     /**
@@ -244,7 +249,9 @@ class ReaderViewModel @Inject constructor(
     /** Title from the saved metadata, so an offline reader still has a heading. */
     private suspend fun downloadTitle(): String =
         runCatching { downloadMetaStore.read(galleryId)?.title?.pretty }.getOrNull()
-            ?: "Gallery $galleryId"
+            // The id alone -- the screen turns this into "Gallery 123" via a
+            // resource. A formatted string here would be stuck in English.
+            ?: ""
 
     companion object {
         const val ARG_GALLERY_ID = "gallery_id"

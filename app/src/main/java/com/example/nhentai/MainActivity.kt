@@ -1,18 +1,26 @@
 package com.example.nhentai
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.ui.NhentaiApp
+import com.example.nhentai.ui.common.LanguageViewModel
+import com.example.nhentai.ui.common.LocalAppLanguage
 import com.example.nhentai.ui.theme.NhentaiTheme
+import com.example.nhentai.ui.theme.ProvideLocalizedResources
 import com.example.nhentai.ui.theme.ThemeViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Locale
 
 /**
  * Single activity host. Navigation destinations live in [NhentaiApp].
@@ -60,8 +68,38 @@ class MainActivity : ComponentActivity() {
             val themeViewModel: ThemeViewModel = hiltViewModel()
             val themeSettings by themeViewModel.settings.collectAsStateWithLifecycle()
 
-            NhentaiTheme(settings = themeSettings) {
-                NhentaiApp()
+            // The language lives here for the same reason, and one more.
+            //
+            // This activity is a plain `ComponentActivity`, so `AppCompatDelegate`
+            // is not in play and cannot switch locales for it. What Compose's
+            // `stringResource` actually reads is the locale inside
+            // `LocalConfiguration`, so the locale is overridden there instead --
+            // one value tree, no activity recreation, and every `stringResource`
+            // below it resolves against the chosen language.
+            val languageViewModel: LanguageViewModel = hiltViewModel()
+            val language by languageViewModel.language.collectAsStateWithLifecycle()
+
+            val baseConfiguration = LocalConfiguration.current
+
+            // Both the configuration *and* the resources have to be re-provided:
+            // `stringResource` looks the locale up in the resources, so the
+            // configuration alone changes nothing visible. See
+            // [ProvideLocalizedResources] for the two dead ends this avoids.
+            val configuration = remember(language, baseConfiguration) {
+                Configuration(baseConfiguration).apply {
+                    setLocale(Locale.forLanguageTag(language.tag))
+                }
+            }
+
+            CompositionLocalProvider(
+                LocalAppLanguage provides language,
+                LocalConfiguration provides configuration,
+            ) {
+                ProvideLocalizedResources {
+                    NhentaiTheme(settings = themeSettings) {
+                        NhentaiApp()
+                    }
+                }
             }
         }
     }

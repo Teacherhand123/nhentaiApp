@@ -28,9 +28,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 import com.example.nhentai.domain.model.ApiKeyInfo
 import com.example.nhentai.domain.model.NewApiKey
 import java.text.SimpleDateFormat
@@ -60,11 +62,11 @@ fun ApiKeysScreen(
         modifier = modifier,
         // No back arrow: the system back gesture leaves this screen, and it is
         // on the back stack so that gesture returns to Settings.
-        topBar = { TopAppBar(title = { Text("API keys") }) },
+        topBar = { TopAppBar(title = { Text(stringResource(R.string.api_keys_title)) }) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showCreateDialog = true },
-                text = { Text("New key") },
+                text = { Text(stringResource(R.string.api_keys_new_action)) },
                 icon = {},
             )
         },
@@ -87,7 +89,7 @@ fun ApiKeysScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "No API keys yet.",
+                            stringResource(R.string.api_keys_empty),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -99,7 +101,7 @@ fun ApiKeysScreen(
                         state.error?.let { error ->
                             item {
                                 Text(
-                                    error,
+                                    error.text(),
                                     color = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.padding(16.dp),
                                 )
@@ -148,15 +150,21 @@ private fun ApiKeyRow(key: ApiKeyInfo, onRevoke: (String) -> Unit) {
                 fontFamily = FontFamily.Monospace,
             )
             Text(
-                buildString {
-                    append("Created ${formatEpoch(key.createdAt)}")
-                    key.lastUsedAt?.let { append(" · last used ${formatEpoch(it)}") }
-                },
+                // Two resource pieces joined here rather than one built inside a
+                // `buildString`: the date is a formatted value, and concatenating
+                // translated text with punctuation is what breaks in languages
+                // that do not use a middle dot.
+                text = stringResource(R.string.api_keys_created, formatEpoch(key.createdAt)) +
+                    (key.lastUsedAt?.let {
+                        stringResource(R.string.api_keys_last_used, formatEpoch(it))
+                    } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        TextButton(onClick = { onRevoke(key.id) }) { Text("Revoke") }
+        TextButton(onClick = { onRevoke(key.id) }) {
+            Text(stringResource(R.string.action_revoke))
+        }
     }
 }
 
@@ -166,14 +174,14 @@ private fun CreateKeyDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) 
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New API key") },
+        title = { Text(stringResource(R.string.dialog_new_api_key_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Give the key a name so you can recognise it later.")
+                Text(stringResource(R.string.dialog_new_api_key_desc))
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name") },
+                    label = { Text(stringResource(R.string.field_name)) },
                     singleLine = true,
                 )
             }
@@ -182,10 +190,10 @@ private fun CreateKeyDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) 
             TextButton(
                 onClick = { onConfirm(name) },
                 enabled = name.isNotBlank(),
-            ) { Text("Create") }
+            ) { Text(stringResource(R.string.action_create)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
@@ -203,12 +211,11 @@ private fun CreatedKeyDialog(created: NewApiKey, onDismiss: () -> Unit) {
     AlertDialog(
         // Ignored on purpose: dismissing by accident would lose the key.
         onDismissRequest = { },
-        title = { Text("Key created") },
+        title = { Text(stringResource(R.string.dialog_key_created_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "This is the only time the key will be shown. Copy it now — " +
-                        "it cannot be retrieved later.",
+                    stringResource(R.string.dialog_key_created_desc),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -222,10 +229,10 @@ private fun CreatedKeyDialog(created: NewApiKey, onDismiss: () -> Unit) {
             TextButton(onClick = {
                 clipboard.setText(AnnotatedString(created.key))
                 onDismiss()
-            }) { Text("Copy and close") }
+            }) { Text(stringResource(R.string.action_copy_and_close)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
         },
     )
 }

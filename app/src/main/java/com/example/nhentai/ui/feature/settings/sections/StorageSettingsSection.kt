@@ -21,8 +21,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 import com.example.nhentai.data.preferences.StorageLimit
+import com.example.nhentai.ui.common.displayLabel
+import com.example.nhentai.ui.common.formatBytes
 import com.example.nhentai.ui.feature.settings.StorageUiState
 import com.example.nhentai.ui.feature.settings.components.SettingsDivider
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
@@ -62,20 +67,25 @@ fun StorageSettingsSection(
         )
     }
 
-    SettingsSection(title = "Storage", modifier = modifier) {
+    SettingsSection(title = stringResource(R.string.settings_section_storage), modifier = modifier) {
         // The cap comes first: it is the setting, and everything below is what the
         // setting is about.
         SettingsRow(
-            title = "Storage limit",
+            title = stringResource(R.string.storage_limit_title),
             description = when {
                 state.limit.isUnlimited ->
-                    "No cap. The app grows until the device runs out of space."
+                    stringResource(R.string.storage_limit_desc_unlimited)
                 state.isOverLimit ->
-                    "Currently using ${formatBytes(state.downloadsBytes + state.imageCacheBytes)}, " +
-                        "over this limit. New downloads will be refused."
+                    stringResource(
+                        R.string.storage_limit_desc_over,
+                        formatBytes(state.downloadsBytes + state.imageCacheBytes),
+                    )
                 else ->
-                    "Using ${formatBytes(state.downloadsBytes + state.imageCacheBytes)} " +
-                        "of ${state.limit.label}."
+                    stringResource(
+                        R.string.storage_limit_desc_using,
+                        formatBytes(state.downloadsBytes + state.imageCacheBytes),
+                        state.limit.displayLabel(),
+                    )
             },
             icon = Icons.Outlined.Storage,
         )
@@ -98,7 +108,7 @@ fun StorageSettingsSection(
                         onClick = { onLimitChange(option) },
                         label = {
                             Text(
-                                text = option.label,
+                                text = option.displayLabel(),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         },
@@ -110,12 +120,16 @@ fun StorageSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = "Downloads",
+            title = stringResource(R.string.storage_downloads_title),
             description = if (state.hasDownloads) {
-                "${state.downloadCount} ${if (state.downloadCount == 1) "gallery" else "galleries"} · " +
-                    formatBytes(state.downloadsBytes)
+                pluralStringResource(
+                    R.plurals.storage_downloads_desc,
+                    state.downloadCount,
+                    state.downloadCount,
+                    formatBytes(state.downloadsBytes),
+                )
             } else {
-                "Nothing saved for offline reading."
+                stringResource(R.string.storage_downloads_empty)
             },
             enabled = state.hasDownloads && !state.isBusy,
             onClick = onManageDownloads,
@@ -124,11 +138,14 @@ fun StorageSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = "Image cache",
+            title = stringResource(R.string.storage_image_cache_title),
             description = if (state.hasImageCache) {
-                "${formatBytes(state.imageCacheBytes)} of covers and pages"
+                stringResource(
+                    R.string.storage_image_cache_desc,
+                    formatBytes(state.imageCacheBytes),
+                )
             } else {
-                "Empty."
+                stringResource(R.string.storage_empty)
             },
             icon = Icons.Outlined.Image,
             enabled = !state.isBusy,
@@ -137,7 +154,7 @@ fun StorageSettingsSection(
                 // Wording says what happens, not what the button is called: the
                 // list is already full of nouns.
                 Text(
-                    text = "Clear",
+                    text = stringResource(R.string.action_clear),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -147,19 +164,22 @@ fun StorageSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = "Reading progress",
+            title = stringResource(R.string.storage_progress_title),
             description = if (state.hasProgress) {
-                "Remembers the last page of ${state.trackedProgressCount} " +
-                    if (state.trackedProgressCount == 1) "gallery." else "galleries."
+                pluralStringResource(
+                    R.plurals.storage_progress_desc,
+                    state.trackedProgressCount,
+                    state.trackedProgressCount,
+                )
             } else {
-                "No gallery has a remembered page."
+                stringResource(R.string.storage_progress_empty)
             },
             icon = Icons.Outlined.HistoryToggleOff,
             enabled = !state.isBusy,
             onClick = onClearReadingProgress,
             trailing = {
                 Text(
-                    text = "Clear",
+                    text = stringResource(R.string.action_clear),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -169,8 +189,8 @@ fun StorageSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = "Delete all downloads",
-            description = "Removes every saved gallery. Reading progress goes with them.",
+            title = stringResource(R.string.storage_delete_all_title),
+            description = stringResource(R.string.storage_delete_all_desc),
             icon = Icons.Outlined.DeleteSweep,
             enabled = state.hasDownloads && !state.isBusy,
             onClick = { confirmingDeleteAll = true },
@@ -192,26 +212,34 @@ private fun DeleteAllDownloadsDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val countLabel = pluralStringResource(
+        R.plurals.dialog_delete_all_count,
+        galleryCount,
+        galleryCount,
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete all downloads?") },
+        title = { Text(stringResource(R.string.dialog_delete_all_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    buildString {
-                        append("This removes ")
-                        append(galleryCount)
-                        append(if (galleryCount == 1) " gallery" else " galleries")
-                        if (bytes > 0) {
-                            append(", freeing ${formatBytes(bytes)}")
-                        }
-                        append('.')
+                    // Two forms rather than an optional trailing clause: the size
+                    // is only known once the folders have been walked, and "and
+                    // freeing 0 B" is not something to say out loud.
+                    text = if (bytes > 0) {
+                        stringResource(
+                            R.string.dialog_delete_all_body,
+                            countLabel,
+                            formatBytes(bytes),
+                        )
+                    } else {
+                        stringResource(R.string.dialog_delete_all_body_no_bytes, countLabel)
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    "They will have to be downloaded again to read offline, and any " +
-                        "remembered reading positions are cleared too. This cannot be undone.",
+                    stringResource(R.string.dialog_delete_all_body_warning),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -219,25 +247,14 @@ private fun DeleteAllDownloadsDialog(
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("Delete all", color = MaterialTheme.colorScheme.error)
+                Text(
+                    text = stringResource(R.string.action_delete_all),
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
-}
-
-/**
- * Human-readable size.
- *
- * Binary units, matching the file manager and the downloads screen, so the same
- * folder is not reported as two different sizes in two places.
- */
-internal fun formatBytes(bytes: Long): String = when {
-    bytes <= 0 -> "0 B"
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024L * 1024 -> "%.0f KB".format(bytes / 1024.0)
-    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
-    else -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
 }

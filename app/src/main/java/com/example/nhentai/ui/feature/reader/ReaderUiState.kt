@@ -50,6 +50,15 @@ data class ReaderUiState(
     val galleryTitle: String = "",
     val error: ApiException? = null,
     /**
+     * True when the reader was opened for a download whose folder no longer
+     * exists.
+     *
+     * A flag rather than an [ApiException]: every other failure here is a network
+     * or server problem with a server-authored description, whereas this one is a
+     * local fact with a fixed, translateable explanation.
+     */
+    val isDownloadMissing: Boolean = false,
+    /**
      * When true the system bars are hidden and the chrome overlay is gone, leaving
      * only artwork. Toggled by tapping the image.
      */
@@ -69,7 +78,13 @@ data class ReaderUiState(
         get() = if (hasPages) "$currentPageNumber / $pageCount" else ""
 }
 
-/** One-shot events that must not replay on recomposition. */
+/**
+ * One-shot events that must not replay on recomposition.
+ *
+ * [ShowMessage] carries no payload: the reader has exactly one thing to announce,
+ * and it is a string resource the screen resolves itself. A finished string here
+ * would be frozen in the language that was selected when it was raised.
+ */
 sealed interface ReaderEffect {
-    data class ShowMessage(val message: String) : ReaderEffect
+    data object ShowMessage : ReaderEffect
 }

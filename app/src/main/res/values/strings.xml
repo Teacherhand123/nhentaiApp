@@ -7,6 +7,7 @@
     <string name="nav_downloads">Downloads</string>
     <string name="nav_favorites">Favorites</string>
     <string name="nav_settings">Settings</string>
+    <string name="nav_search">Search</string>
 
     <!-- Home -->
     <string name="home_tab_latest">Latest</string>
@@ -16,4 +17,358 @@
     <!-- Placeholder -->
     <string name="placeholder_title">Scaffold ready</string>
     <string name="placeholder_body">No business screens have been implemented yet.</string>
+
+    <!-- Shared actions -->
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_delete_all">Delete all</string>
+    <string name="action_done">Done</string>
+    <string name="action_back">Back</string>
+    <string name="action_go">Go</string>
+    <string name="action_view">View</string>
+    <string name="action_create">Create</string>
+    <string name="action_close">Close</string>
+    <string name="action_copy_and_close">Copy and close</string>
+    <string name="action_revoke">Revoke</string>
+    <string name="action_sign_in">Sign in</string>
+    <string name="action_sign_out">Sign out</string>
+    <string name="action_register">Register</string>
+
+    <!-- Shared value placeholders -->
+    <string name="value_any">Any</string>
+    <string name="value_any_time">Any time</string>
+    <string name="value_empty">—</string>
+
+    <!-- Shared units -->
+    <string name="unit_bytes_zero">0 B</string>
+    <string name="unit_bytes">%1$d B</string>
+    <string name="unit_kilobytes">%1$s KB</string>
+    <string name="unit_megabytes">%1$s MB</string>
+    <string name="unit_gigabytes">%1$s GB</string>
+
+    <!-- Home empty and error states -->
+    <string name="home_empty_filter_title">No matches</string>
+    <string name="home_empty_filter_desc">Nothing matches the current filter. Try widening it, or clear it entirely.</string>
+    <string name="home_empty_filter_action">Change filter</string>
+    <string name="home_empty_title">No galleries</string>
+    <string name="home_empty_desc">Nothing came back for this page.</string>
+    <string name="home_empty_action">Refresh</string>
+    <string name="home_filter_cd">Filter feed</string>
+    <string name="home_config_fallback">Using fallback image servers. %1$s</string>
+    <string name="home_config_retry">Retry</string>
+
+    <!-- Feed filter sheet -->
+    <string name="filter_title">Filter</string>
+    <string name="filter_language">Language</string>
+    <string name="filter_pages">Pages</string>
+    <string name="filter_uploaded">Uploaded</string>
+    <string name="filter_sort_section">SORT</string>
+    <string name="filter_reset">Reset filters</string>
+    <string name="filter_any_language">Any language</string>
+    <string name="filter_pages_from">From</string>
+    <string name="filter_pages_to">To</string>
+    <string name="filter_pages_range">Range</string>
+
+    <!-- Confirmation: clear filters -->
+    <string name="dialog_clear_filters_title">Clear filters?</string>
+    <string name="dialog_clear_filters_body">The feed goes back to the newest galleries. Your sort order is kept.</string>
+
+    <!-- Sort order -->
+    <string name="sort_newest">Newest</string>
+    <string name="sort_today">Today</string>
+    <string name="sort_week">This week</string>
+    <string name="sort_month">This month</string>
+    <string name="sort_all_time">All time</string>
+    <string name="sort_week_short">Week</string>
+    <string name="sort_month_short">Month</string>
+
+    <!-- Gallery detail -->
+    <string name="detail_cd_finished">Finished reading</string>
+    <string name="detail_cd_read">Read</string>
+    <string name="detail_cd_downloaded">Downloaded</string>
+    <string name="detail_cd_download">Download for offline reading</string>
+    <string name="detail_cd_favorite">Add to favorites</string>
+    <string name="detail_cd_unfavorite">Remove from favorites</string>
+    <string name="detail_switch_language">Tap to switch language</string>
+    <string name="detail_section_pages">Pages</string>
+    <string name="detail_meta_pages">Pages</string>
+    <string name="detail_meta_favorites">Favorites</string>
+    <string name="detail_meta_uploaded">Uploaded</string>
+    <string name="detail_meta_scanlator">Scanlator</string>
+    <string name="detail_section_related">Related</string>
+    <string name="detail_cd_page_number">Page %1$d</string>
+    <string name="detail_err_sign_in_required">Sign in to save favorites</string>
+    <string name="detail_err_favorite_unauthorized">Not allowed to favorite this gallery</string>
+    <string name="detail_err_favorite_rate_limited">Too many requests, try again shortly</string>
+    <string name="detail_err_favorite_generic">Could not update favorite</string>
+    <string name="detail_err_download_unreachable">Cannot reach the server. Check your connection or proxy.</string>
+    <string name="detail_err_download_generic">Could not start download</string>
+
+    <!-- Reader -->
+    <string name="reader_cd_page_number">Page %1$d</string>
+    <string name="reader_err_download_gone">This download is gone</string>
+    <string name="reader_fallback_title">Gallery %1$d</string>
+
+    <!-- Search -->
+    <string name="search_syntax_title">Search syntax</string>
+    <string name="search_syntax_desc">Tap an example to add it to the query.</string>
+    <string name="search_fix_term">Fix the highlighted term to search.</string>
+    <string name="search_failed_title">Search failed</string>
+    <string name="search_no_results_title">No results</string>
+    <string name="search_no_results_desc">Nothing matched \"%1$s\".</string>
+    <string name="search_placeholder_short">Search — artist:name, pages:>10</string>
+    <string name="search_placeholder">Search — try artist:name or pages:>10</string>
+    <string name="search_cd_clear">Clear search</string>
+    <string name="search_err_unclosed_quote">Missing closing quote</string>
+    <string name="search_err_empty_phrase">Empty phrase</string>
+    <string name="search_err_missing_value">Missing value after the colon</string>
+    <string name="search_err_not_a_number">Expected a number</string>
+    <string name="search_err_bad_date_unit">Date unit must be d, w, m or y</string>
+
+    <!-- Downloads -->
+    <string name="downloads_empty_title">No downloads yet</string>
+    <string name="downloads_empty_desc">Open a gallery and tap the download button to save it for offline reading.</string>
+    <string name="downloads_cd_resume">Resume download</string>
+    <string name="downloads_cd_downloaded">Downloaded</string>
+    <string name="downloads_cd_cancel">Cancel download</string>
+    <string name="downloads_err_cancel">Could not cancel</string>
+    <string name="downloads_err_resume">Could not resume download</string>
+    <string name="downloads_err_delete">Could not delete</string>
+    <string name="downloads_fallback_title">Gallery %1$d</string>
+
+    <!-- Confirmation: delete one download -->
+    <string name="dialog_delete_download_title">Delete download?</string>
+    <string name="dialog_delete_download_pages">%1$d pages</string>
+    <string name="dialog_delete_download_bytes_freed"> · %1$s will be freed</string>
+    <string name="dialog_delete_download_body">You will need to download it again to read it offline.</string>
+
+    <!-- Favorites -->
+    <string name="favorites_signed_out_title">Sign in to see favorites</string>
+    <string name="favorites_signed_out_desc">Favorites are saved to your account, so they are available on every device you sign in on.</string>
+    <string name="favorites_error_title">Could not load favorites</string>
+    <string name="favorites_empty_title">No favorites yet</string>
+    <string name="favorites_empty_desc">Tap the heart on a gallery to save it here.</string>
+    <string name="favorites_cd_favorite">Add to favorites</string>
+    <string name="favorites_cd_unfavorite">Remove from favorites</string>
+    <string name="favorites_err_rate_limited">Too many requests. Try again in %1$ds.</string>
+    <string name="favorites_err_session_ended">Your session ended. Sign in again from Settings.</string>
+    <string name="favorites_err_network">No connection. Check your network and retry.</string>
+    <string name="favorites_err_server">The server had a problem. Try again shortly.</string>
+
+    <!-- Settings: sections -->
+    <string name="settings_section_about">About</string>
+    <string name="settings_section_storage">Storage</string>
+    <string name="settings_section_personalization">Personalization</string>
+    <string name="settings_section_account">Account</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="auth_err_verification_unavailable">Verification unavailable</string>
+
+    <!-- Settings: personalization -->
+    <string name="settings_accent_title">Accent colour</string>
+    <string name="settings_accent_desc">Everything else is derived from it, so the app stays readable.</string>
+    <string name="settings_language_title">Language</string>
+    <string name="settings_language_desc">Only the app itself changes. Gallery titles and tag names stay as uploaded.</string>
+    <string name="settings_appearance_title">Appearance</string>
+    <string name="settings_appearance_desc">Follow the device, or force one mode.</string>
+    <string name="settings_neutral_title">Neutral backgrounds</string>
+    <string name="settings_neutral_desc">Keeps surfaces grey instead of tinting them with the accent.</string>
+    <string name="settings_prefetch_wifi_title">Prefetch on Wi-Fi only</string>
+    <string name="settings_prefetch_wifi_desc">Warms the next pages ahead of time. Off lets it use mobile data.</string>
+    <string name="settings_prefetch_count_title">Pages to prefetch</string>
+    <string name="settings_prefetch_count_off_desc">Off — each page loads when you reach it.</string>
+    <string name="settings_prefetch_count_desc">How many pages ahead to load while you read.</string>
+    <string name="settings_prefetch_off">Off</string>
+
+    <!-- Settings: storage -->
+    <string name="storage_msg_cache_cleared">Image cache cleared</string>
+    <string name="storage_msg_progress_cleared">Reading progress cleared</string>
+    <string name="storage_msg_downloads_deleted">All downloads deleted</string>
+    <string name="storage_err_delete_downloads">Could not delete downloads</string>
+    <string name="storage_limit_title">Storage limit</string>
+    <string name="storage_limit_desc_unlimited">No cap. The app grows until the device runs out of space.</string>
+    <string name="storage_limit_desc_over">Currently using %1$s, over this limit. New downloads will be refused.</string>
+    <string name="storage_limit_desc_using">Using %1$s of %2$s.</string>
+    <string name="storage_downloads_title">Downloads</string>
+    <string name="storage_downloads_empty">Nothing saved for offline reading.</string>
+    <string name="storage_image_cache_title">Image cache</string>
+    <string name="storage_image_cache_desc">%1$s of covers and pages</string>
+    <string name="storage_empty">Empty.</string>
+    <string name="storage_progress_title">Reading progress</string>
+    <string name="storage_progress_empty">No gallery has a remembered page.</string>
+    <string name="storage_delete_all_title">Delete all downloads</string>
+    <string name="storage_delete_all_desc">Removes every saved gallery. Reading progress goes with them.</string>
+
+    <!-- Confirmation: delete all downloads -->
+    <string name="dialog_delete_all_title">Delete all downloads?</string>
+    <string name="dialog_delete_all_body">This removes %1$s, freeing %2$s.</string>
+    <string name="dialog_delete_all_body_no_bytes">This removes %1$s.</string>
+    <string name="dialog_delete_all_body_warning">They will have to be downloaded again to read offline, and any remembered reading positions are cleared too. This cannot be undone.</string>
+
+    <!-- Storage limits -->
+    <string name="storage_limit_512mb">512 MB</string>
+    <string name="storage_limit_1gb">1 GB</string>
+    <string name="storage_limit_2gb">2 GB</string>
+    <string name="storage_limit_4gb">4 GB</string>
+    <string name="storage_limit_6gb">6 GB</string>
+    <string name="storage_limit_10gb">10 GB</string>
+    <string name="storage_limit_unlimited">Unlimited</string>
+
+    <!-- Appearance modes -->
+    <string name="theme_mode_system">System</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="theme_mode_dark">Dark</string>
+
+    <!-- Settings: account -->
+    <string name="account_checking">Checking account…</string>
+    <string name="account_session_ended">Your session ended</string>
+    <string name="account_not_signed_in">Not signed in</string>
+    <string name="account_session_ended_desc">Sign in again to keep syncing favourites, comments and your blacklist.</string>
+    <string name="account_signed_out_desc">Sign in to sync favourites, comment, and keep your blacklist across devices.</string>
+    <string name="account_id">ID %1$d</string>
+    <string name="settings_signed_in_devices">Signed-in devices</string>
+    <string name="settings_api_keys">API keys</string>
+    <string name="account_msg_signed_in">Signed in</string>
+    <string name="account_msg_created">Account created</string>
+    <string name="account_msg_signed_out">Signed out</string>
+    <string name="account_msg_signed_out_all">Signed out on all devices</string>
+    <string name="account_msg_device_signed_out">Device signed out</string>
+    <string name="account_msg_key_revoked">Key revoked</string>
+    <string name="account_err_too_many_seconds">Too many attempts. Try again in %1$ds.</string>
+    <string name="account_err_too_many">Too many attempts. Try again shortly.</string>
+    <string name="account_err_sign_in_failed">Sign-in failed. Check your details and the verification, then try again.</string>
+    <string name="account_err_network">No connection. Check your network and retry.</string>
+    <string name="account_err_server">The server had a problem. Try again shortly.</string>
+    <string name="account_err_generic">Something went wrong.</string>
+
+    <!-- Settings: sign-in and registration -->
+    <string name="auth_title_sign_in">Sign in</string>
+    <string name="auth_title_register">Create account</string>
+    <string name="auth_err_password_mismatch">Passwords do not match.</string>
+    <string name="auth_verification_label">Verification</string>
+    <string name="auth_err_verification_failed">Verification failed (%1$s). Reload to retry.</string>
+    <string name="auth_preparing_verification">Preparing verification…</string>
+    <string name="auth_busy_hint">This can take a few seconds while the challenge is solved.</string>
+    <string name="auth_busy_label">%1$s…</string>
+    <string name="field_username_or_email">Username or email</string>
+    <string name="field_password">Password</string>
+    <string name="field_username">Username</string>
+    <string name="field_email">Email</string>
+    <string name="field_confirm_password">Confirm password</string>
+    <string name="field_name">Name</string>
+    <string name="field_page">Page</string>
+
+    <!-- Settings: API keys -->
+    <string name="api_keys_title">API keys</string>
+    <string name="api_keys_new_action">New key</string>
+    <string name="api_keys_empty">No API keys yet.</string>
+    <string name="api_keys_created">Created %1$s</string>
+    <string name="api_keys_last_used"> · last used %1$s</string>
+    <string name="dialog_new_api_key_title">New API key</string>
+    <string name="dialog_new_api_key_desc">Give the key a name so you can recognise it later.</string>
+    <string name="dialog_key_created_title">Key created</string>
+    <string name="dialog_key_created_desc">This is the only time the key will be shown. Copy it now — it cannot be retrieved later.</string>
+
+    <!-- Settings: sessions -->
+    <string name="sessions_this_device">This device</string>
+    <string name="sessions_signed_in_at">Signed in %1$s</string>
+    <string name="sessions_unknown_device">Unknown device</string>
+    <string name="sessions_device_android">Android device</string>
+    <string name="sessions_device_iphone">iPhone</string>
+    <string name="sessions_device_ipad">iPad</string>
+    <string name="sessions_device_windows">Windows</string>
+    <string name="sessions_device_mac">Mac</string>
+    <string name="sessions_device_linux">Linux</string>
+
+    <!-- Settings: colour picker -->
+    <string name="cd_selected">Selected</string>
+
+    <!-- Page bar -->
+    <string name="pagebar_cd_first">First page</string>
+    <string name="pagebar_cd_previous">Previous page</string>
+    <string name="pagebar_cd_next">Next page</string>
+    <string name="pagebar_cd_last">Last page</string>
+    <string name="pagebar_cd_page_of">Page %1$d of %2$d</string>
+    <string name="pagebar_range">1 – %1$d</string>
+
+    <!-- Confirmation: go to page -->
+    <string name="dialog_go_to_page_title">Go to page</string>
+
+    <!-- Error states -->
+    <string name="err_title_rate_limited">Slow down</string>
+    <string name="err_title_network">No connection</string>
+    <string name="err_title_not_found">Nothing here</string>
+    <string name="err_title_unauthorized">Not authorized</string>
+    <string name="err_title_server">Server error</string>
+    <string name="err_title_bad_request">Bad request</string>
+    <string name="err_title_serialization">Unexpected response</string>
+    <string name="err_title_unknown">Something went wrong</string>
+    <string name="err_desc_rate_limited_seconds">nhentai limits requests per minute. Try again in %1$ds.</string>
+    <string name="err_desc_rate_limited">nhentai limits requests per minute. Try again shortly.</string>
+    <string name="err_desc_network">Check your connection and try again.</string>
+    <string name="err_desc_not_found">This gallery may have been removed or hidden.</string>
+    <string name="err_desc_server">nhentai is having trouble (%1$d). Try again later.</string>
+    <string name="err_desc_serialization">The server returned something we could not read.</string>
+
+    <!-- Home: short failure notices -->
+    <string name="err_rate_limited_short">Rate limited. Try again shortly.</string>
+    <string name="err_no_connection">No connection.</string>
+    <string name="err_page_missing">That page does not exist.</string>
+
+    <!-- Session and download events -->
+    <string name="session_expired_message">Your session expired. Sign in again from Settings.</string>
+    <string name="download_queued">Download queued</string>
+    <string name="download_complete">Download complete</string>
+    <string name="download_failed_unreachable">Download stopped — server unreachable</string>
+    <string name="download_failed">Download failed after all retries</string>
+    <string name="download_cancelled">Download cancelled</string>
+
+    <!--
+      Upload age. Only rungs whose amount the server actually honours; see the
+      note on UploadedRange for why every option here is 3 or more.
+    -->
+    <string name="uploaded_past_3_days">Past 3 days</string>
+    <string name="uploaded_past_3_months">Past 3 months</string>
+    <string name="uploaded_past_6_months">Past 6 months</string>
+
+    <!-- Tag kinds -->
+    <string name="tag_kind_artist">Artist</string>
+    <string name="tag_kind_group">Group</string>
+    <string name="tag_kind_parody">Parody</string>
+    <string name="tag_kind_character">Character</string>
+    <string name="tag_kind_language">Language</string>
+    <string name="tag_kind_category">Category</string>
+    <string name="tag_kind_tag">Tag</string>
+    <string name="tag_kind_other">Other</string>
+
+    <!-- Gallery languages -->
+    <string name="lang_english">English</string>
+    <string name="lang_japanese">Japanese</string>
+    <string name="lang_chinese">Chinese</string>
+    <string name="lang_arabic">Arabic</string>
+    <string name="lang_czech">Czech</string>
+    <string name="lang_turkish">Turkish</string>
+    <string name="lang_ukrainian">Ukrainian</string>
+    <string name="lang_greek">Greek</string>
+    <string name="lang_romanian">Romanian</string>
+    <string name="lang_hebrew">Hebrew</string>
+    <string name="lang_khmer">Khmer</string>
+    <string name="lang_textless">Textless</string>
+    <string name="lang_textless_narrative">Textless narrative</string>
+    <string name="lang_translated">Translated</string>
+
+    <!-- Plurals -->
+    <plurals name="storage_downloads_desc">
+        <item quantity="one">%1$d gallery · %2$s</item>
+        <item quantity="other">%1$d galleries · %2$s</item>
+    </plurals>
+    <plurals name="storage_progress_desc">
+        <item quantity="one">Remembers the last page of %1$d gallery.</item>
+        <item quantity="other">Remembers the last page of %1$d galleries.</item>
+    </plurals>
+    <plurals name="dialog_delete_all_count">
+        <item quantity="one">%1$d gallery</item>
+        <item quantity="other">%1$d galleries</item>
+    </plurals>
 </resources>

@@ -17,7 +17,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 
 /**
  * A colour swatch: the whole of the accent picker.
@@ -54,7 +56,7 @@ fun ColorSwatch(
         if (selected) {
             Icon(
                 Icons.Filled.Check,
-                contentDescription = "Selected",
+                contentDescription = stringResource(R.string.cd_selected),
                 // Chosen from the swatch's own brightness, so the tick is visible
                 // on a dark swatch and on a light one.
                 tint = if (color.luminance() > 0.5f) Color.Black else Color.White,

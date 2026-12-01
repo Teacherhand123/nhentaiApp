@@ -47,31 +47,8 @@ class AccountViewModel @Inject constructor(
         // Mirrors the repository's state into the UI state so a sign-out from
         // anywhere (including token expiry) updates this screen without polling.
         authRepository.authState
-            .onEach { state ->
-                _uiState.update { it.copy(authState = state) }
-                // Losing the session makes the sub-screens meaningless.
-                if (state !is com.example.nhentai.domain.model.AuthState.SignedIn) {
-                    _uiState.update { current ->
-                        if (current.screen == AccountScreen.Sessions) {
-                            current.copy(screen = AccountScreen.Overview)
-                        } else {
-                            current
-                        }
-                    }
-                }
-            }
+            .onEach { state -> _uiState.update { it.copy(authState = state) } }
             .launchIn(viewModelScope)
-    }
-
-    // region navigation
-
-    fun openScreen(screen: AccountScreen) {
-        _uiState.update { it.copy(screen = screen, error = null) }
-        when (screen) {
-            AccountScreen.Sessions -> loadSessions()
-            AccountScreen.ApiKeys -> loadApiKeys()
-            else -> Unit
-        }
     }
 
     /**
@@ -82,15 +59,9 @@ class AccountViewModel @Inject constructor(
      */
     suspend fun captchaSiteKey(): Result<String> = authRepository.getCaptchaSiteKey()
 
-    fun backToOverview() {
-        _uiState.update { it.copy(screen = AccountScreen.Overview, error = null) }
-    }
-
     fun dismissError() {
         _uiState.update { it.copy(error = null) }
     }
-
-    // endregion
 
     /**
      * Signs in with a captcha token the screen obtained.
@@ -114,12 +85,11 @@ class AccountViewModel @Inject constructor(
                 state.copy(
                     isBusy = false,
                     error = result.exceptionOrNull()?.toAccountMessage(),
-                    screen = if (result.isSuccess) AccountScreen.Overview else state.screen,
                 )
             }
 
             if (result.isSuccess) {
-                _effects.send(AccountEffect.Message("Signed in"))
+                _effects.send(AccountEffect.Message(AccountMessage.SignedIn))
             }
         }
     }
@@ -141,12 +111,11 @@ class AccountViewModel @Inject constructor(
                 state.copy(
                     isBusy = false,
                     error = result.exceptionOrNull()?.toAccountMessage(),
-                    screen = if (result.isSuccess) AccountScreen.Overview else state.screen,
                 )
             }
 
             if (result.isSuccess) {
-                _effects.send(AccountEffect.Message("Account created"))
+                _effects.send(AccountEffect.Message(AccountMessage.Created))
             }
         }
     }
@@ -159,8 +128,8 @@ class AccountViewModel @Inject constructor(
             // The repository clears local state first, so the UI reflects the
             // sign-out even if the server call fails.
             authRepository.signOut()
-            _uiState.update { it.copy(isBusy = false, screen = AccountScreen.Overview) }
-            _effects.send(AccountEffect.Message("Signed out"))
+            _uiState.update { it.copy(isBusy = false) }
+            _effects.send(AccountEffect.Message(AccountMessage.SignedOut))
         }
     }
 
@@ -173,12 +142,11 @@ class AccountViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isBusy = false,
-                    screen = AccountScreen.Overview,
                     error = result.exceptionOrNull()?.toAccountMessage(),
                 )
             }
             if (result.isSuccess) {
-                _effects.send(AccountEffect.Message("Signed out on all devices"))
+                _effects.send(AccountEffect.Message(AccountMessage.SignedOutEverywhere))
             }
         }
     }
@@ -206,7 +174,7 @@ class AccountViewModel @Inject constructor(
                 // Reload rather than removing locally: the server is the authority
                 // on which sessions remain.
                 loadSessions()
-                _effects.send(AccountEffect.Message("Device signed out"))
+                _effects.send(AccountEffect.Message(AccountMessage.DeviceSignedOut))
             } else {
                 _sessions.update {
                     it.copy(error = result.exceptionOrNull()?.toAccountMessage())
@@ -269,7 +237,7 @@ class AccountViewModel @Inject constructor(
             val result = authRepository.revokeApiKey(keyId)
             if (result.isSuccess) {
                 loadApiKeys()
-                _effects.send(AccountEffect.Message("Key revoked"))
+                _effects.send(AccountEffect.Message(AccountMessage.KeyRevoked))
             } else {
                 _apiKeys.update {
                     it.copy(error = result.exceptionOrNull()?.toAccountMessage())
@@ -288,23 +256,54 @@ class AccountViewModel @Inject constructor(
      * to frustrate credential stuffing. Rather than inventing a cause, the message
      * says what the user can act on.
      */
-    private fun Throwable.toAccountMessage(): String = when (this) {
+    private fun Throwable.toAccountMessage(): AccountError = when (this) {
         is ApiException.RateLimited -> {
             val seconds = retryAfterSeconds
-            if (seconds != null) "Too many attempts. Try again in ${seconds}s." else
-                "Too many attempts. Try again shortly."
+            if (seconds != null) AccountError.TooManySeconds(seconds) else AccountError.TooMany
         }
-        is ApiException.Unauthorized, is ApiException.BadRequest ->
-            "Sign-in failed. Check your details and the verification, then try again."
-        is ApiException.Network -> "No connection. Check your network and retry."
-        is ApiException.Server -> "The server had a problem. Try again shortly."
-        else -> message ?: "Something went wrong."
+        is ApiException.Unauthorized, is ApiException.BadRequest -> AccountError.SignInFailed
+        is ApiException.Network -> AccountError.Network
+        is ApiException.Server -> AccountError.Server
+        else -> AccountError.Generic
     }
 
     // endregion
 }
 
+/**
+ * What went wrong, before it has been phrased.
+ *
+ * Errors used to be produced here as finished strings, which cannot be translated:
+ * a view model has no `Context`, and the message would be frozen in the language
+ * that was current when the request failed. Naming the *case* instead lets the
+ * screen render it through `stringResource`, in whatever language is selected by
+ * the time it is drawn.
+ */
+sealed interface AccountError {
+    data class TooManySeconds(val seconds: Long) : AccountError
+    data object TooMany : AccountError
+    data object SignInFailed : AccountError
+    data object Network : AccountError
+    data object Server : AccountError
+    data object Generic : AccountError
+}
+
+/**
+ * The outcomes that are reported as a snackbar.
+ *
+ * Same reasoning as [AccountError]: the view model says what happened, the screen
+ * says it in the user's language.
+ */
+enum class AccountMessage {
+    SignedIn,
+    Created,
+    SignedOut,
+    SignedOutEverywhere,
+    DeviceSignedOut,
+    KeyRevoked,
+}
+
 /** One-shot events that must not replay on recomposition. */
 sealed interface AccountEffect {
-    data class Message(val message: String) : AccountEffect
+    data class Message(val message: AccountMessage) : AccountEffect
 }

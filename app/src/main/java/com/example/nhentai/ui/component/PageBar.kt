@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 
 /**
  * Floating page navigator, shared by any screen that pages explicitly.
@@ -130,13 +132,13 @@ fun PageBar(
         ) {
             PageButton(
                 icon = Icons.Filled.FirstPage,
-                label = "First page",
+                label = stringResource(R.string.pagebar_cd_first),
                 enabled = canGoFirst,
                 onClick = onFirst,
             )
             PageButton(
                 icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                label = "Previous page",
+                label = stringResource(R.string.pagebar_cd_previous),
                 enabled = canGoPrevious,
                 onClick = onPrevious,
             )
@@ -150,13 +152,13 @@ fun PageBar(
 
             PageButton(
                 icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                label = "Next page",
+                label = stringResource(R.string.pagebar_cd_next),
                 enabled = canGoNext,
                 onClick = onNext,
             )
             PageButton(
                 icon = Icons.Filled.LastPage,
-                label = "Last page",
+                label = stringResource(R.string.pagebar_cd_last),
                 enabled = canGoLast,
                 onClick = onLast,
             )
@@ -181,6 +183,8 @@ private fun PageIndicator(
 
     var showDialog by remember { mutableStateOf(false) }
 
+    val label = stringResource(R.string.pagebar_cd_page_of, currentPage, totalPages)
+
     Text(
         text = "$currentPage / $totalPages",
         style = MaterialTheme.typography.labelLarge,
@@ -193,7 +197,7 @@ private fun PageIndicator(
                 horizontal = PageBarDefaults.LabelHorizontalPadding,
                 vertical = PageBarDefaults.LabelVerticalPadding,
             )
-            .semantics { contentDescription = "Page $currentPage of $totalPages" },
+            .semantics { contentDescription = label },
     )
 
     if (showDialog) {
@@ -230,7 +234,7 @@ private fun GoToPageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Go to page") },
+        title = { Text(stringResource(R.string.dialog_go_to_page_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -242,8 +246,10 @@ private fun GoToPageDialog(
                         text = input.filter { it.isDigit() }.take(MAX_PAGE_DIGITS)
                     },
                     singleLine = true,
-                    label = { Text("Page") },
-                    supportingText = { Text("1 – $totalPages") },
+                    label = { Text(stringResource(R.string.field_page)) },
+                    supportingText = {
+                        Text(stringResource(R.string.pagebar_range, totalPages))
+                    },
                     isError = text.isNotEmpty() && !isInRange,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
@@ -257,11 +263,11 @@ private fun GoToPageDialog(
                 onClick = { parsed?.let(onConfirm) },
                 enabled = isInRange,
             ) {
-                Text("Go")
+                Text(stringResource(R.string.action_go))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }

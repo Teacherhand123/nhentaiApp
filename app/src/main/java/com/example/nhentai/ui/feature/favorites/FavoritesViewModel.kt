@@ -125,7 +125,7 @@ class FavoritesViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(isLoading = false, isPageLoading = false, error = error)
                     }
-                    _effects.send(FavoritesEffect.ShowMessage(error.userMessage()))
+                    _effects.send(FavoritesEffect.ShowMessage(error.toMessage()))
                 },
             )
         }
@@ -182,7 +182,7 @@ class FavoritesViewModel @Inject constructor(
                 onFailure = { throwable ->
                     val error = throwable as? ApiException ?: ApiException.Unknown(throwable)
                     _uiState.update { it.copy(updatingIds = it.updatingIds - galleryId) }
-                    _effects.send(FavoritesEffect.ShowMessage(error.userMessage()))
+                    _effects.send(FavoritesEffect.ShowMessage(error.toMessage()))
                 },
             )
         }
@@ -195,10 +195,10 @@ class FavoritesViewModel @Inject constructor(
  * "Not authorised" needs explaining here: the only way removing a favourite fails
  * that way is that the session ended between loading the list and tapping it.
  */
-internal fun ApiException.userMessage(): String = when (this) {
-    is ApiException.RateLimited -> "Too many requests. Try again in ${retryAfterSeconds ?: 30}s."
-    is ApiException.Unauthorized -> "Your session ended. Sign in again from Settings."
-    is ApiException.Network -> "No connection. Check your network and retry."
-    is ApiException.Server -> "The server had a problem. Try again shortly."
-    else -> message
+private fun ApiException.toMessage(): FavoritesMessage = when (this) {
+    is ApiException.RateLimited -> FavoritesMessage.RateLimited(retryAfterSeconds ?: 30L)
+    is ApiException.Unauthorized -> FavoritesMessage.SessionEnded
+    is ApiException.Network -> FavoritesMessage.Network
+    is ApiException.Server -> FavoritesMessage.Server
+    else -> FavoritesMessage.Generic
 }

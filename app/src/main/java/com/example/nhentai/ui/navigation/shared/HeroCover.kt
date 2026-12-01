@@ -44,7 +44,14 @@ import coil3.compose.AsyncImage
 fun HeroCover(
     transition: SharedGalleryTransition,
     galleryId: Long,
-    imageUrl: String,
+    /**
+     * Whatever Coil should load: a downloaded [java.io.File] when the gallery is
+     * on disk, otherwise the cover URL.
+     *
+     * Typed as `Any` rather than `String` so a local file can be passed without
+     * converting it to a `file://` URI, which Coil would then have to parse back.
+     */
+    imageSource: Any,
     contentDescription: String?,
     modifier: Modifier = Modifier,
     heightFraction: Float = 0.75f,
@@ -117,7 +124,7 @@ fun HeroCover(
                     .semantics { this.contentDescription = contentDescription.orEmpty() },
             ) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageSource,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

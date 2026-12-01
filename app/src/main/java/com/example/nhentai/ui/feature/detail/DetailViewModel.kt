@@ -85,24 +85,22 @@ class DetailViewModel @Inject constructor(
                 val saved = withContext(Dispatchers.IO) { downloadMetaStore.read(galleryId) }
 
                 if (saved != null) {
+                    // Resolved once here rather than in the composable: a folder
+                    // listing per recomposition would be a syscall per frame, and
+                    // the answer cannot change while this screen is on top.
+                    val (cover, pages) = withContext(Dispatchers.IO) {
+                        downloadPaths.coverFile(galleryId) to
+                            downloadPaths.existingPages(galleryId)
+                    }
+
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             detail = saved.toDetail(),
-                            tags = saved.tags.associate { tag ->
-                                tag.id to Tag(
-                                    id = tag.id,
-                                    type = TagKind.fromApi(tag.type),
-                                    name = tag.name,
-                                    slug = tag.slug,
-                                    // Neither is stored: a usage count would be
-                                    // stale the moment it was written, and a
-                                    // description is kilobytes of prose that
-                                    // browsing offline never needs.
-                                    count = 0,
-                                    description = null,
-                                )
-                            },
+                            coverFile = cover,
+                            // The preview strip draws from these, so opening a
+                            // page from it works with the radio off.
+                            pageFiles = pages.filterValues { file -> file.length() > 0 },
                             // Always empty offline; see the note on the field.
                             related = emptyList(),
                             error = null,
@@ -144,6 +142,10 @@ class DetailViewModel @Inject constructor(
                 }
                 refreshDownloadState()
                 observeReadingProgress()
+                // A gallery opened by browsing still gets the local cover if it
+                // happens to be downloaded: the page on disk is the same artwork,
+                // is free to load, and does not depend on the CDN being up.
+                loadLocalCoverIfPresent()
             },
             onFailure = { throwable ->
                 _uiState.update {
@@ -166,6 +168,25 @@ class DetailViewModel @Inject constructor(
         viewModelScope.launch {
             val downloaded = downloadRepository.isDownloaded(galleryId)
             _uiState.update { it.copy(isDownloaded = downloaded) }
+            if (downloaded) loadLocalCoverIfPresent()
+        }
+    }
+
+    /**
+     * Points the cover at the first page on disk, when there is one.
+     *
+     * Runs on every load, not only the offline one: the same gallery reached from
+     * browsing may also be downloaded, and the local file is both cheaper and more
+     * reliable than the CDN copy. `coverFile` already picks the lowest page number
+     * present, so an interrupted download still has a cover as soon as one page is
+     * down.
+     */
+    private fun loadLocalCoverIfPresent() {
+        viewModelScope.launch {
+            val cover = withContext(Dispatchers.IO) { downloadPaths.coverFile(galleryId) }
+            if (cover != null) {
+                _uiState.update { it.copy(coverFile = cover) }
+            }
         }
     }
 
@@ -190,13 +211,19 @@ class DetailViewModel @Inject constructor(
             downloadRepository.download(galleryId).fold(
                 onSuccess = {
                     _uiState.update { it.copy(isDownloadStarting = false) }
-                    _effects.send(
-                        DetailEffect.ShowMessage("Download queued — see the Downloads tab"),
-                    )
+                    // No message here: the repository emits `DownloadEvent.Started`
+                    // and the root of the app shows it. A second snackbar from this
+                    // screen said the same thing twice, and the two competed for
+                    // the same spot at the bottom of the display.
                 },
                 onFailure = { throwable ->
                     _uiState.update { it.copy(isDownloadStarting = false) }
-                    _effects.send(DetailEffect.ShowMessage(throwable.downloadFailureMessage()))
+                    // This one *is* local, and deliberately: the repository refused
+                    // the request before queueing anything (unreachable server, or
+                    // no room left), so no global event was emitted and nobody else
+                    // will report it. The message names the reason on the button
+                    // that was pressed.
+                    _effects.send(DetailEffect.ShowMessage(throwable.toDownloadMessage()))
                 },
             )
         }
@@ -219,7 +246,7 @@ class DetailViewModel @Inject constructor(
 
         if (!accountRepository.isSignedIn()) {
             viewModelScope.launch {
-                _effects.send(DetailEffect.ShowMessage("Sign in to save favorites"))
+                _effects.send(DetailEffect.ShowMessage(DetailMessage.SignInRequired))
             }
             return
         }
@@ -245,9 +272,15 @@ class DetailViewModel @Inject constructor(
                 onFailure = { throwable ->
                     _uiState.update { it.copy(isFavoriteUpdating = false) }
                     val message = when (val error = throwable as? ApiException) {
-                        is ApiException.Unauthorized -> "Not allowed to favorite this gallery"
-                        is ApiException.RateLimited -> "Too many requests, try again shortly"
-                        else -> error?.message ?: "Could not update favorite"
+                        is ApiException.Unauthorized -> DetailMessage.FavoriteUnauthorized
+                        is ApiException.RateLimited -> DetailMessage.FavoriteRateLimited
+                        else -> {
+                            // Anything else is a case this screen has nothing
+                            // specific to say about, so it defers to the server's
+                            // own sentence -- the same one the error view shows.
+                            error?.let { DetailMessage.FromError(it) }
+                                ?: DetailMessage.FavoriteGeneric
+                        }
                     }
                     _effects.send(DetailEffect.ShowMessage(message))
                 },
@@ -341,7 +374,19 @@ class DetailViewModel @Inject constructor(
             pageCount = pageCount,
             favoriteCount = favoriteCount,
             pages = pages,
-            tags = emptyList(),
+            tags = tags.map { tag ->
+                Tag(
+                    id = tag.id,
+                    type = TagKind.fromApi(tag.type),
+                    name = tag.name,
+                    slug = tag.slug,
+                    // Neither is stored: a usage count would be stale the moment
+                    // it was written, and a description is kilobytes of prose
+                    // that browsing offline never needs.
+                    count = 0,
+                    description = null,
+                )
+            },
             isFavorited = null,
             comments = null,
             commentCount = null,
@@ -363,15 +408,15 @@ class DetailViewModel @Inject constructor(
  *
  * The transport failure is not shown verbatim: "Failed to connect to /127.0.0.1"
  * says nothing to anyone who is not debugging, whereas naming the likely cause
- * does. Everything else keeps its own message, since the repository already
- * phrases its failures for humans.
+ * does. The repository's other refusals already phrase themselves for humans, so
+ * those pass straight through.
  */
-private fun Throwable.downloadFailureMessage(): String = when (this) {
+private fun Throwable.toDownloadMessage(): DetailMessage = when (this) {
     is java.net.ConnectException,
     is java.net.NoRouteToHostException,
     is java.net.SocketTimeoutException,
     is java.net.SocketException,
-    -> "Cannot reach the server. Check your connection or proxy."
+    -> DetailMessage.DownloadUnreachable
 
-    else -> message ?: "Could not start download"
+    else -> DetailMessage.DownloadGeneric
 }

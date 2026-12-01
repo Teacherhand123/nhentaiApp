@@ -38,11 +38,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.PageBar
@@ -114,10 +118,26 @@ fun FavoritesRoute(
         }
     }
 
-    LaunchedEffect(viewModel) {
+    val favoriteMessages = favoriteMessageTexts()
+    // The rate-limited notice embeds the server's own `Retry-After`, which is only
+    // known per event, so it cannot be precomputed into the map above. A context
+    // pinned to the current configuration is built here instead; that context's
+    // Resources then resolve in the selected language.
+    val configuration = LocalConfiguration.current
+    val baseContext = LocalContext.current
+    LaunchedEffect(viewModel, favoriteMessages, configuration) {
+        val resources = baseContext.createConfigurationContext(configuration).resources
         viewModel.effects.collect { effect ->
             when (effect) {
-                is FavoritesEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                is FavoritesEffect.ShowMessage -> snackbarHostState.showSnackbar(
+                    when (val message = effect.message) {
+                        is FavoritesMessage.RateLimited -> resources.getString(
+                            R.string.favorites_err_rate_limited,
+                            message.seconds,
+                        )
+                        else -> favoriteMessages[message].orEmpty()
+                    },
+                )
             }
         }
     }
@@ -188,16 +208,15 @@ private fun FavoritesContent(
                 ) {
                     EmptyState(
                         icon = Icons.Outlined.Lock,
-                        title = "Sign in to see favorites",
-                        description = "Favorites are saved to your account, so they " +
-                            "are available on every device you sign in on.",
+                        title = stringResource(R.string.favorites_signed_out_title),
+                        description = stringResource(R.string.favorites_signed_out_desc),
                     )
                 }
                 FilledTonalButton(
                     onClick = onSignInClick,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
                 ) {
-                    Text("Sign in")
+                    Text(stringResource(R.string.action_sign_in))
                 }
             }
 
@@ -214,9 +233,9 @@ private fun FavoritesContent(
                 ) {
                     EmptyState(
                         icon = Icons.Outlined.FavoriteBorder,
-                        title = "Could not load favorites",
+                        title = stringResource(R.string.favorites_error_title),
                         description = uiState.error.message,
-                        actionLabel = "Retry",
+                        actionLabel = stringResource(R.string.action_retry),
                         onAction = onRetry,
                     )
                 }
@@ -229,8 +248,8 @@ private fun FavoritesContent(
                 ) {
                     EmptyState(
                         icon = Icons.Outlined.FavoriteBorder,
-                        title = "No favorites yet",
-                        description = "Tap the heart on a gallery to save it here.",
+                        title = stringResource(R.string.favorites_empty_title),
+                        description = stringResource(R.string.favorites_empty_desc),
                     )
                 }
             }
@@ -323,17 +342,32 @@ private fun FavoriteCard(
                 // it back.
                 gallery.isFavorited -> Icon(
                     Icons.Filled.Favorite,
-                    contentDescription = "Remove from favorites",
+                    contentDescription = stringResource(R.string.favorites_cd_unfavorite),
                     modifier = Modifier.size(18.dp),
                 )
 
                 else -> Icon(
                     Icons.Outlined.FavoriteBorder,
-                    contentDescription = "Add to favorites",
+                    contentDescription = stringResource(R.string.favorites_cd_favorite),
                     modifier = Modifier.size(18.dp),
                 )
             }
         }
     }
 }
+
+/**
+ * The failure notices, as text.
+ *
+ * The rate-limited case is not in the map: it embeds the server's own
+ * `Retry-After`, which is only known per failure, so it is resolved at the call
+ * site below.
+ */
+@Composable
+private fun favoriteMessageTexts(): Map<FavoritesMessage, String> = mapOf(
+    FavoritesMessage.SessionEnded to stringResource(R.string.favorites_err_session_ended),
+    FavoritesMessage.Network to stringResource(R.string.favorites_err_network),
+    FavoritesMessage.Server to stringResource(R.string.favorites_err_server),
+    FavoritesMessage.Generic to stringResource(R.string.err_title_unknown),
+)
 

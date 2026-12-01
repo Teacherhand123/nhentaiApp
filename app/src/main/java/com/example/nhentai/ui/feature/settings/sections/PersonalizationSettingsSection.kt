@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Brightness4
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -17,10 +18,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
+import com.example.nhentai.data.preferences.AppLanguage
 import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.data.preferences.ThemeMode
 import com.example.nhentai.data.preferences.ThemeSettings
+import com.example.nhentai.ui.common.displayLabel
 import com.example.nhentai.ui.feature.settings.components.SettingsDivider
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
 import com.example.nhentai.ui.feature.settings.components.SettingsSection
@@ -36,17 +41,49 @@ import com.example.nhentai.ui.feature.settings.components.SettingsSection
 fun PersonalizationSettingsSection(
     settings: ReaderSettings,
     theme: ThemeSettings,
+    language: AppLanguage,
     onAccentChange: (Color) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onNeutralSurfacesChange: (Boolean) -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit,
     onPrefetchOnWifiOnlyChange: (Boolean) -> Unit,
     onPrefetchPageCountChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsSection(title = "Personalization", modifier = modifier) {
+    SettingsSection(title = stringResource(R.string.settings_section_personalization), modifier = modifier) {
+        // Language first: it is the one setting that changes how every *other*
+        // row on this screen reads, so it belongs at the top rather than buried
+        // under the colours.
         SettingsRow(
-            title = "Accent colour",
-            description = "Everything else is derived from it, so the app stays readable.",
+            title = stringResource(R.string.settings_language_title),
+            description = stringResource(R.string.settings_language_desc),
+            icon = Icons.Outlined.Translate,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppLanguage.entries.forEach { option ->
+                FilterChip(
+                    selected = language == option,
+                    onClick = { onLanguageChange(option) },
+                    label = {
+                        // Each option names itself in its own language; see
+                        // `AppLanguage.displayLabel`.
+                        Text(option.displayLabel(), style = MaterialTheme.typography.labelLarge)
+                    },
+                )
+            }
+        }
+
+        SettingsDivider()
+
+        SettingsRow(
+            title = stringResource(R.string.settings_accent_title),
+            description = stringResource(R.string.settings_accent_desc),
             icon = Icons.Outlined.Palette,
         )
 
@@ -69,8 +106,8 @@ fun PersonalizationSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = "Appearance",
-            description = "Follow the device, or force one mode.",
+            title = stringResource(R.string.settings_appearance_title),
+            description = stringResource(R.string.settings_appearance_desc),
             icon = Icons.Outlined.Brightness4,
         )
 
@@ -85,7 +122,7 @@ fun PersonalizationSettingsSection(
                     selected = theme.mode == mode,
                     onClick = { onThemeModeChange(mode) },
                     label = {
-                        Text(mode.label, style = MaterialTheme.typography.labelLarge)
+                        Text(mode.displayLabel(), style = MaterialTheme.typography.labelLarge)
                     },
                 )
             }
@@ -94,8 +131,8 @@ fun PersonalizationSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = "Neutral backgrounds",
-            description = "Keeps surfaces grey instead of tinting them with the accent.",
+            title = stringResource(R.string.settings_neutral_title),
+            description = stringResource(R.string.settings_neutral_desc),
             trailing = {
                 Switch(
                     checked = theme.neutralSurfaces,
@@ -107,8 +144,8 @@ fun PersonalizationSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = "Prefetch on Wi-Fi only",
-            description = "Warms the next pages ahead of time. Off lets it use mobile data.",
+            title = stringResource(R.string.settings_prefetch_wifi_title),
+            description = stringResource(R.string.settings_prefetch_wifi_desc),
             icon = Icons.Outlined.Wifi,
             trailing = {
                 Switch(
@@ -123,11 +160,11 @@ fun PersonalizationSettingsSection(
         // A row of chips rather than a drop-down: there are four options and the
         // whole point is to see which one is active without opening anything.
         SettingsRow(
-            title = "Pages to prefetch",
+            title = stringResource(R.string.settings_prefetch_count_title),
             description = if (settings.prefetchPageCount == 0) {
-                "Off — each page loads when you reach it."
+                stringResource(R.string.settings_prefetch_count_off_desc)
             } else {
-                "How many pages ahead to load while you read."
+                stringResource(R.string.settings_prefetch_count_desc)
             },
         )
 
@@ -143,7 +180,11 @@ fun PersonalizationSettingsSection(
                     onClick = { onPrefetchPageCountChange(count) },
                     label = {
                         Text(
-                            text = if (count == 0) "Off" else count.toString(),
+                            text = if (count == 0) {
+                                stringResource(R.string.settings_prefetch_off)
+                            } else {
+                                count.toString()
+                            },
                             style = MaterialTheme.typography.labelLarge,
                         )
                     },

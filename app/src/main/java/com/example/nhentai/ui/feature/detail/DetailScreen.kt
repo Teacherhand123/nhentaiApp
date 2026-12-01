@@ -4,11 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,10 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.TaskAlt
@@ -48,21 +47,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.model.GalleryDetail
 import com.example.nhentai.domain.model.GalleryPage
 import com.example.nhentai.domain.model.Tag
-import com.example.nhentai.domain.model.TagKind
+import com.example.nhentai.ui.common.displayLabel
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.feature.detail.components.TagChip
 import com.example.nhentai.ui.navigation.shared.HeroCover
@@ -101,11 +102,19 @@ fun DetailRoute(
         onDispose { transition.clear() }
     }
 
-    LaunchedEffect(viewModel) {
+    val detailMessages = detailMessageTexts()
+    LaunchedEffect(viewModel, detailMessages) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is DetailEffect.ShowMessage ->
-                    snackbarHostState.showSnackbar(effect.message)
+                is DetailEffect.ShowMessage -> snackbarHostState.showSnackbar(
+                    // `FromError` carries the server's own sentence rather than a
+                    // resource key; it is the case this screen has nothing more
+                    // specific to say about, so the raw message is the honest
+                    // answer. Everything else is in the map.
+                    detailMessages[effect.message]
+                        ?: (effect.message as? DetailMessage.FromError)?.error?.message
+                        .orEmpty(),
+                )
                 is DetailEffect.OpenReader ->
                     onReaderClick(effect.galleryId, effect.page, effect.offline)
             }
@@ -136,6 +145,13 @@ fun DetailRoute(
                 // Both actions use the same circular FloatingActionButton so the
                 // column reads as one stack. Mixing ExtendedFloatingActionButton
                 // with SmallFloatingActionButton produced two different diameters.
+                //
+                // `shape = CircleShape` on every one: Material 3's default FAB is a
+                // rounded square (a 16dp squircle), which read as three mismatched
+                // chips stacked in the corner rather than as a set of round
+                // controls. The circle matches the app's other floating controls --
+                // the round search and filter buttons on Home, and the page bar's
+                // capsule.
                 Column(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -143,6 +159,7 @@ fun DetailRoute(
                     if (uiState.hasPages) {
                         FloatingActionButton(
                             onClick = { viewModel.openReader() },
+                            shape = CircleShape,
                             containerColor = if (uiState.resumePage != null) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
@@ -155,7 +172,7 @@ fun DetailRoute(
                             when {
                                 uiState.isFinished -> Icon(
                                     imageVector = Icons.Filled.TaskAlt,
-                                    contentDescription = "Finished reading",
+                                    contentDescription = stringResource(R.string.detail_cd_finished),
                                 )
 
                                 uiState.resumePage != null -> Text(
@@ -166,7 +183,7 @@ fun DetailRoute(
 
                                 else -> Icon(
                                     imageVector = Icons.Outlined.MenuBook,
-                                    contentDescription = "Read",
+                                    contentDescription = stringResource(R.string.detail_cd_read),
                                 )
                             }
                         }
@@ -178,6 +195,7 @@ fun DetailRoute(
                     if (uiState.hasPages) {
                         FloatingActionButton(
                             onClick = viewModel::download,
+                            shape = CircleShape,
                             // Once every page is on disk there is nothing left to
                             // do, and a button that keeps looking actionable would
                             // just invite repeat taps.
@@ -201,9 +219,9 @@ fun DetailRoute(
                                         Icons.Outlined.Download
                                     },
                                     contentDescription = if (uiState.isDownloaded) {
-                                        "Downloaded"
+                                        stringResource(R.string.detail_cd_downloaded)
                                     } else {
-                                        "Download for offline reading"
+                                        stringResource(R.string.detail_cd_download)
                                     },
                                 )
                             }
@@ -212,6 +230,7 @@ fun DetailRoute(
 
                     FloatingActionButton(
                         onClick = viewModel::toggleFavorite,
+                        shape = CircleShape,
                     ) {
                         if (uiState.isFavoriteUpdating) {
                             CircularProgressIndicator(
@@ -231,9 +250,9 @@ fun DetailRoute(
                                     Icons.Outlined.FavoriteBorder
                                 },
                                 contentDescription = if (uiState.isFavorited) {
-                                    "Remove from favorites"
+                                    stringResource(R.string.detail_cd_unfavorite)
                                 } else {
-                                    "Add to favorites"
+                                    stringResource(R.string.detail_cd_favorite)
                                 },
                             )
                         }
@@ -286,6 +305,7 @@ private fun DetailContent(
     onToggleJapaneseTitle: () -> Unit,
     onTagClick: (Tag) -> Unit,
     onGalleryClick: (Long) -> Unit,
+    /** Opens the reader at a specific page, from the preview strip. */
     onPageClick: (galleryId: Long, page: Int, offline: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -303,6 +323,7 @@ private fun DetailContent(
             canToggleJapanese = state.canToggleJapaneseTitle,
             onToggleJapaneseTitle = onToggleJapaneseTitle,
             transition = transition,
+            coverFile = state.coverFile,
         )
 
         MetadataRow(detail = detail)
@@ -311,12 +332,14 @@ private fun DetailContent(
             TagSection(tags = detail.tags, onTagClick = onTagClick)
         }
 
-        // Page previews, mirroring what the site shows on a gallery page. This is
-        // the only place the reader is advertised besides the FAB, and it lets the
-        // user judge the content before committing to opening it.
         if (detail.pages.isNotEmpty()) {
             PreviewSection(
                 pages = detail.pages,
+                // Built from disk for a downloaded gallery and from the CDN for a
+                // streamed one. Resolved by the view model: which file backs a
+                // page is the same question the reader answers, so the rule lives
+                // in one place.
+                pageFiles = state.pageFiles,
                 onPageClick = { page -> onPageClick(detail.id, page.number, state.isOffline) },
             )
         }
@@ -334,14 +357,21 @@ private fun CoverSection(
     canToggleJapanese: Boolean,
     onToggleJapaneseTitle: () -> Unit,
     transition: SharedGalleryTransition,
+    /** The first page on disk, preferred over the CDN cover when present. */
+    coverFile: java.io.File?,
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
         // The cover animates from the tapped card's bounds when arriving from the
         // list, so the image reads as having opened up rather than appeared.
+        //
+        // A downloaded gallery is drawn from its first page on disk. That is the
+        // same file the downloads grid used for its card, so the image does not
+        // change between tapping a card and landing here, and it is the only
+        // source guaranteed to exist when the screen was opened offline.
         HeroCover(
             transition = transition,
             galleryId = detail.id,
-            imageUrl = detail.coverUrl,
+            imageSource = coverFile ?: detail.coverUrl,
             contentDescription = displayTitle,
             heightFraction = 4f / 3f,
             expandedCorner = 0.dp,
@@ -369,7 +399,7 @@ private fun CoverSection(
 
             if (canToggleJapanese) {
                 Text(
-                    text = "Tap to switch language",
+                    text = stringResource(R.string.detail_switch_language),
                     style = MaterialTheme.typography.labelSmall,
                     color = OnScrimSecondary,
                     modifier = Modifier
@@ -384,18 +414,32 @@ private fun CoverSection(
 /**
  * Horizontal strip of page thumbnails.
  *
- * Tapping a thumbnail opens the reader at that page, which is what the website
- * does and saves the user a scroll-to-start after previewing page 20.
+ * Tapping a thumbnail opens the reader at that page, which saves a scroll-to-start
+ * after previewing page 20.
  *
- * Sizing note: each cell is a fixed 96dp tall and takes its width from the page's
- * own aspect ratio, so portrait and spread pages both look correct and the strip
- * never leaves gaps. The decode is capped at [PREVIEW_DECODE_PX] using the same
- * reasoning as the grid cards — the source thumbnails are small and decoding
- * larger would only allocate pixels that do not exist.
+ * # Where the images come from
+ *
+ * A downloaded gallery draws its thumbnails from the page files themselves; a
+ * streamed one uses the thumbnail URLs the API returned. [pageFiles] decides
+ * which, and it is resolved by the same rule the reader uses -- so what the strip
+ * shows and what opening it shows cannot disagree.
+ *
+ * The offline thumbnails are full pages rather than thumbnails, decoded down to
+ * the cell's height. That costs more per image than a CDN thumbnail would, but it
+ * is a local file read with no network wait, and the strip composes only what is
+ * on screen.
+ *
+ * Sizing: each cell is a fixed [PREVIEW_HEIGHT] tall and takes its width from the
+ * page's own aspect ratio, so portrait and spread pages both look right and the
+ * strip never leaves gaps. Decoding is capped at [PREVIEW_DECODE_PX] for the same
+ * reason the grid cards cap theirs -- the source thumbnails are small, and asking
+ * for more only allocates pixels that do not exist.
  */
 @Composable
 private fun PreviewSection(
     pages: List<GalleryPage>,
+    /** Page number to the file backing it; empty when streaming. */
+    pageFiles: Map<Int, java.io.File>,
     onPageClick: (GalleryPage) -> Unit,
 ) {
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
@@ -406,12 +450,12 @@ private fun PreviewSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Pages",
+                text = stringResource(R.string.detail_section_pages),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "${pages.size}",
+                text = pages.size.toString(),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -422,7 +466,14 @@ private fun PreviewSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(items = pages, key = { page -> page.number }) { page ->
-                PageThumbnail(page = page, onClick = { onPageClick(page) })
+                PageThumbnail(
+                    page = page,
+                    // The file wins whenever there is one: this strip and the
+                    // reader resolve a page the same way, so a page previewed here
+                    // is the image that opens.
+                    image = pageFiles[page.number] ?: page.thumbnailUrl,
+                    onClick = { onPageClick(page) },
+                )
             }
         }
     }
@@ -431,10 +482,11 @@ private fun PreviewSection(
 @Composable
 private fun PageThumbnail(
     page: GalleryPage,
+    image: Any,
     onClick: () -> Unit,
 ) {
     // Clamped so an unusually tall page does not stretch the whole strip, and so
-    // the width stays in a sensible range for spread pages.
+    // the width stays sensible for spread pages.
     val ratio = page.heightToWidthRatio.coerceIn(0.5f, 2.0f)
 
     Box(
@@ -447,11 +499,11 @@ private fun PageThumbnail(
     ) {
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
-                .data(page.thumbnailUrl)
+                .data(image)
                 .size(PREVIEW_DECODE_PX)
                 .crossfade(true)
                 .build(),
-            contentDescription = "Page ${page.number}",
+            contentDescription = stringResource(R.string.detail_cd_page_number, page.number),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
@@ -466,7 +518,7 @@ private fun PageThumbnail(
                 .padding(horizontal = 4.dp, vertical = 1.dp),
         ) {
             Text(
-                text = "${page.number}",
+                text = page.number.toString(),
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFFFFFFFF),
             )
@@ -488,11 +540,23 @@ private fun MetadataRow(detail: GalleryDetail) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        MetadataItem(label = "Pages", value = detail.pageCount.toString())
-        MetadataItem(label = "Favorites", value = formatCount(detail.favoriteCount))
-        MetadataItem(label = "Uploaded", value = formatDate(detail.uploadDateEpochSeconds))
+        MetadataItem(
+            label = stringResource(R.string.detail_meta_pages),
+            value = detail.pageCount.toString(),
+        )
+        MetadataItem(
+            label = stringResource(R.string.detail_meta_favorites),
+            value = formatCount(detail.favoriteCount),
+        )
+        MetadataItem(
+            label = stringResource(R.string.detail_meta_uploaded),
+            value = formatDate(detail.uploadDateEpochSeconds),
+        )
         if (detail.scanlator.isNotBlank()) {
-            MetadataItem(label = "Scanlator", value = detail.scanlator)
+            MetadataItem(
+                label = stringResource(R.string.detail_meta_scanlator),
+                value = detail.scanlator,
+            )
         }
     }
 }
@@ -540,7 +604,7 @@ private fun TagSection(
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
         grouped.forEach { (kind, groupTags) ->
             TagGroup(
-                label = kind.label,
+                label = kind.displayLabel(),
                 tags = groupTags.sortedBy { it.name },
                 onTagClick = onTagClick,
             )
@@ -583,7 +647,7 @@ private fun RelatedSection(
 ) {
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
         Text(
-            text = "Related",
+            text = stringResource(R.string.detail_section_related),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
@@ -646,3 +710,23 @@ private fun formatDate(epochSeconds: Long): String {
     val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     return formatter.format(Date(epochSeconds * 1000))
 }
+
+/**
+ * The notices this screen can show, as text.
+ *
+ * Resolved as a whole map during composition so a notice arriving mid-rebuild
+ * still comes out in one language. [DetailMessage.FromError] is not in the map: it
+ * carries its own sentence, which is server-authored and not translateable -- see
+ * the note on that case.
+ */
+@Composable
+private fun detailMessageTexts(): Map<DetailMessage, String> = mapOf(
+    DetailMessage.SignInRequired to stringResource(R.string.detail_err_sign_in_required),
+    DetailMessage.FavoriteUnauthorized to
+        stringResource(R.string.detail_err_favorite_unauthorized),
+    DetailMessage.FavoriteRateLimited to
+        stringResource(R.string.detail_err_favorite_rate_limited),
+    DetailMessage.FavoriteGeneric to stringResource(R.string.detail_err_favorite_generic),
+    DetailMessage.DownloadUnreachable to stringResource(R.string.detail_err_download_unreachable),
+    DetailMessage.DownloadGeneric to stringResource(R.string.detail_err_download_generic),
+)

@@ -20,7 +20,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 import com.example.nhentai.domain.model.AuthSession
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -44,7 +46,9 @@ fun SessionsScreen(
         modifier = modifier,
         // No back arrow: the system back gesture leaves this screen, and it is
         // on the back stack so that gesture returns to Settings.
-        topBar = { TopAppBar(title = { Text("Signed-in devices") }) },
+        topBar = {
+            TopAppBar(title = { Text(stringResource(R.string.settings_signed_in_devices)) })
+        },
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -63,7 +67,10 @@ fun SessionsScreen(
                         Modifier.fillMaxSize().padding(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(state.error, color = MaterialTheme.colorScheme.error)
+                        Text(
+                            state.error.text(),
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
 
@@ -72,7 +79,7 @@ fun SessionsScreen(
                         state.error?.let { error ->
                             item {
                                 Text(
-                                    error,
+                                    error.text(),
                                     color = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.padding(16.dp),
                                 )
@@ -106,7 +113,7 @@ private fun SessionRow(session: AuthSession, onRevoke: (String) -> Unit) {
                 )
                 if (session.current) {
                     Text(
-                        "This device",
+                        stringResource(R.string.sessions_this_device),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -120,7 +127,7 @@ private fun SessionRow(session: AuthSession, onRevoke: (String) -> Unit) {
                 )
             }
             Text(
-                "Signed in ${formatEpoch(session.createdAt)}",
+                stringResource(R.string.sessions_signed_in_at, formatEpoch(session.createdAt)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -128,7 +135,7 @@ private fun SessionRow(session: AuthSession, onRevoke: (String) -> Unit) {
 
         if (!session.current) {
             TextButton(onClick = { onRevoke(session.id) }) {
-                Text("Sign out")
+                Text(stringResource(R.string.action_sign_out))
             }
         }
     }
@@ -138,19 +145,27 @@ private fun SessionRow(session: AuthSession, onRevoke: (String) -> Unit) {
  * Short human label for a raw user-agent string.
  *
  * User agents are long and unreadable; the point of this list is to recognise
- * which device is which, so a rough platform guess beats the full string.
+ * which device is which, so a rough platform guess beats the full string. It is
+ * `@Composable` because the guessed label is a translated string.
  */
-private fun deviceLabel(userAgent: String?): String {
-    if (userAgent.isNullOrBlank()) return "Unknown device"
-    return when {
-        userAgent.contains("Android", ignoreCase = true) -> "Android device"
-        userAgent.contains("iPhone", ignoreCase = true) -> "iPhone"
-        userAgent.contains("iPad", ignoreCase = true) -> "iPad"
-        userAgent.contains("Windows", ignoreCase = true) -> "Windows"
-        userAgent.contains("Macintosh", ignoreCase = true) -> "Mac"
-        userAgent.contains("Linux", ignoreCase = true) -> "Linux"
-        else -> userAgent.take(40)
-    }
+@Composable
+private fun deviceLabel(userAgent: String?): String = when {
+    userAgent.isNullOrBlank() -> stringResource(R.string.sessions_unknown_device)
+    userAgent.contains("Android", ignoreCase = true) ->
+        stringResource(R.string.sessions_device_android)
+    userAgent.contains("iPhone", ignoreCase = true) ->
+        stringResource(R.string.sessions_device_iphone)
+    userAgent.contains("iPad", ignoreCase = true) ->
+        stringResource(R.string.sessions_device_ipad)
+    userAgent.contains("Windows", ignoreCase = true) ->
+        stringResource(R.string.sessions_device_windows)
+    userAgent.contains("Macintosh", ignoreCase = true) ->
+        stringResource(R.string.sessions_device_mac)
+    userAgent.contains("Linux", ignoreCase = true) ->
+        stringResource(R.string.sessions_device_linux)
+    // An unrecognised agent falls back to the raw string: it is the only thing
+    // that might mean something to the user, and there is no translation for it.
+    else -> userAgent.take(40)
 }
 
 private fun formatEpoch(epochSeconds: Long): String {

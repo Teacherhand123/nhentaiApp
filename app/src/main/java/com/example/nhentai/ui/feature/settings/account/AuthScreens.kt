@@ -27,10 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.nhentai.R
 import com.example.nhentai.ui.component.TurnstileCaptcha
 
 /**
@@ -57,6 +59,9 @@ fun AuthFormScreen(
     // to this WebView instance, and must not survive the composable that owns it.
     var captchaToken by remember { mutableStateOf<String?>(null) }
     var captchaError by remember { mutableStateOf<String?>(null) }
+    // The submit label with an ellipsis while the request is in flight. Built once
+    // here rather than inline, so the apostrophe-free form is used everywhere.
+    val busyLabel = stringResource(R.string.auth_busy_label, submitLabel)
 
     Scaffold(
         modifier = modifier,
@@ -84,7 +89,7 @@ fun AuthFormScreen(
             when {
                 siteKey != null -> {
                     Text(
-                        "Verification",
+                        stringResource(R.string.auth_verification_label),
                         style = MaterialTheme.typography.labelLarge,
                     )
                     // Keyed on the site key so a new key produces a fresh WebView
@@ -97,7 +102,10 @@ fun AuthFormScreen(
                         },
                         onError = { code ->
                             captchaToken = null
-                            captchaError = "Verification failed ($code). Reload to retry."
+                            // Kept as the substitution source for the error below:
+                            // the captcha callback is not composable, so the code
+                            // is stored and formatted by the `Text` that shows it.
+                            captchaError = code
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -118,16 +126,16 @@ fun AuthFormScreen(
                     ) {
                         CircularProgressIndicator(Modifier.height(16.dp))
                         Text(
-                            "Preparing verification…",
+                            stringResource(R.string.auth_preparing_verification),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
             }
 
-            captchaError?.let {
+            captchaError?.let { code ->
                 Text(
-                    it,
+                    stringResource(R.string.auth_err_verification_failed, code),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -155,12 +163,12 @@ fun AuthFormScreen(
                 // reads as a glitch rather than as progress. The dots say the same
                 // thing without any shape to get wrong, and the line below already
                 // explains why it takes a moment.
-                Text(if (isBusy) "$submitLabel…" else submitLabel)
+                Text(if (isBusy) busyLabel else submitLabel)
             }
 
             if (isBusy) {
                 Text(
-                    "This can take a few seconds while the challenge is solved.",
+                    stringResource(R.string.auth_busy_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -180,7 +188,7 @@ fun SignInFields(
     OutlinedTextField(
         value = username,
         onValueChange = onUsernameChange,
-        label = { Text("Username or email") },
+        label = { Text(stringResource(R.string.field_username_or_email)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -217,7 +225,7 @@ fun RegisterFields(
     OutlinedTextField(
         value = username,
         onValueChange = onUsernameChange,
-        label = { Text("Username") },
+        label = { Text(stringResource(R.string.field_username)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth(),
@@ -225,7 +233,7 @@ fun RegisterFields(
     OutlinedTextField(
         value = email,
         onValueChange = onEmailChange,
-        label = { Text("Email") },
+        label = { Text(stringResource(R.string.field_email)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -248,7 +256,7 @@ fun RegisterFields(
     OutlinedTextField(
         value = confirmPassword,
         onValueChange = onConfirmPasswordChange,
-        label = { Text("Confirm password") },
+        label = { Text(stringResource(R.string.field_confirm_password)) },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(

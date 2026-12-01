@@ -41,5 +41,22 @@ data class FavoritesUiState(
 
 /** One-shot effects. */
 sealed interface FavoritesEffect {
-    data class ShowMessage(val message: String) : FavoritesEffect
+    data class ShowMessage(val message: FavoritesMessage) : FavoritesEffect
+}
+
+/**
+ * The failure notices this screen reports.
+ *
+ * Cases rather than sentences, so the wording follows the selected language and
+ * the view model stays free of `Context`. [RateLimited] carries the server's
+ * `Retry-After`; the rest are self-describing.
+ */
+sealed interface FavoritesMessage {
+    data class RateLimited(val seconds: Long) : FavoritesMessage
+    data object SessionEnded : FavoritesMessage
+    data object Network : FavoritesMessage
+    data object Server : FavoritesMessage
+
+    /** A failure with nothing specific this screen can say about it. */
+    data object Generic : FavoritesMessage
 }
