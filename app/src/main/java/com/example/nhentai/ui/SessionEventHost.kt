@@ -4,8 +4,10 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.nhentai.R
 import com.example.nhentai.data.session.SessionEvent
 import com.example.nhentai.data.session.SessionEvents
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -50,11 +52,16 @@ fun SessionEventHost(
     events: Flow<SessionEvent>,
     snackbarHostState: SnackbarHostState,
 ) {
-    LaunchedEffect(events) {
+    // Read during composition so the wording follows the selected language; the
+    // effect below is keyed on it so a change re-subscribes rather than showing a
+    // notice in the language that was current when the flow was first collected.
+    val expiredMessage = stringResource(R.string.session_expired_message)
+
+    LaunchedEffect(events, expiredMessage) {
         events.collect { event ->
             when (event) {
                 SessionEvent.Expired -> snackbarHostState.showSnackbar(
-                    message = "Your session expired. Sign in again from Settings.",
+                    message = expiredMessage,
                     withDismissAction = true,
                     duration = SnackbarDuration.Long,
                 )

@@ -145,14 +145,49 @@ class DownloadsViewModel @Inject constructor(
     private val requestedPage = MutableStateFlow(1)
 
     /**
+     * Galleries on disk.
+     *
+     * Subscribed separately from the progress feed, with a much longer grace
+     * period, because the two have wildly different restart costs. Resubscribing
+     * to this one re-walks every gallery folder; resubscribing to the progress
+     * feed only restarts a poll of WorkManager's own queue.
+     *
+     * Sharing one timeout meant a five-second trip to another tab threw away a
+     * fully-scanned list and paid for it again on return, for no reason: nothing
+     * on disk could have changed in between, and if it had, the change signal
+     * would have fired anyway.
+     */
+    private val savedGalleries: StateFlow<List<DownloadedGallery>> =
+        downloadRepository.downloadedGalleries()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(SAVED_STOP_TIMEOUT_MS),
+                initialValue = emptyList(),
+            )
+
+    /**
+     * Galleries being downloaded right now.
+     *
+     * The short timeout is deliberate: this feed polls WorkManager twice a second,
+     * so leaving it warm after the user has gone is pure waste.
+     */
+    private val runningDownloads: StateFlow<List<DownloadProgress>> =
+        downloadRepository.activeDownloads()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(RUNNING_STOP_TIMEOUT_MS),
+                initialValue = emptyList(),
+            )
+
+    /**
      * The screen's state, assembled from the two sources that answer its two
      * questions: the work queue for what is running, the filesystem for what is
      * saved. Both are projected onto [DownloadEntry] so the grid can draw them
      * with one card.
      */
     val uiState: StateFlow<DownloadsUiState> = combine(
-        downloadRepository.activeDownloads(),
-        downloadRepository.downloadedGalleries(),
+        runningDownloads,
+        savedGalleries,
         requestedPage,
     ) { active, completed, page ->
         val activeIds = active.mapTo(HashSet()) { it.galleryId }
@@ -179,7 +214,10 @@ class DownloadsViewModel @Inject constructor(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        // The screen's own subscription is the only one, so this just holds the
+        // combined state across a configuration change. The expensive upstream
+        // work is governed by the two timeouts above.
+        started = SharingStarted.WhileSubscribed(SAVED_STOP_TIMEOUT_MS),
         initialValue = DownloadsUiState(),
     )
 
@@ -199,10 +237,16 @@ class DownloadsViewModel @Inject constructor(
     /**
      * Re-reads the download folders.
      *
-     * The list is otherwise refreshed only when the app changes it, which keeps a
-     * dormant screen from scanning the disk on a timer. That leaves one gap: a
-     * folder removed by something else -- a file manager, a system cleanup -- would
-     * not be noticed until the next restart. This closes it on demand.
+     * Currently unreferenced from the UI: the screen used to carry a refresh
+     * button for this, and it was removed. The button's only purpose was to cover
+     * folders changed by something *outside* this app, and on Android 11+ nothing
+     * else can write to `Android/data/...` any more -- so it spent a 48dp FAB in
+     * the corner to guard against something that cannot happen, and tapping it did
+     * nothing visible in the ordinary case.
+     *
+     * Kept rather than deleted because pull-to-refresh is the natural place for
+     * it, and the repository side ([DownloadRepository.refreshDownloads]) is
+     * already in place for that.
      */
     fun refresh() {
         viewModelScope.launch {
@@ -215,7 +259,7 @@ class DownloadsViewModel @Inject constructor(
     fun cancel(galleryId: Long) {
         viewModelScope.launch {
             downloadRepository.cancel(galleryId).onFailure { error ->
-                _effects.send(DownloadsEffect.ShowMessage(error.message ?: "Could not cancel"))
+                _effects.send(DownloadsEffect.ShowMessage(DownloadsMessage.CancelFailed))
             }
         }
     }
@@ -223,17 +267,25 @@ class DownloadsViewModel @Inject constructor(
     /**
      * Picks an interrupted download back up.
      *
-     * Nothing special happens on the repository side: queueing a gallery that is
-     * half on disk resumes it, because the coordinator lists the folder first and
-     * only fetches what is missing. That is what makes this one call rather than a
-     * separate "resume" code path with its own bugs.
+     * The pages already on disk are not re-fetched: the worker lists the folder
+     * first and only asks for what is missing, so this is the same call as a fresh
+     * download.
+     *
+     * Passing `restart = true` is the one thing that differs. A resumable card is by
+     * definition a download that stopped, and the request behind it may still be
+     * registered with WorkManager in a state that will never run again -- ENQUEUED
+     * but never scheduled, which is what happens when the process is killed
+     * mid-transfer and JobScheduler loses interest. Tapping play on such a card has
+     * to replace that request, or the tap does nothing at all.
+     *
+     * A card with no work record behind it (the folder was left by an older build,
+     * or the queue was pruned) is not affected either way: there is nothing to
+     * replace.
      */
     fun resume(galleryId: Long) {
         viewModelScope.launch {
-            downloadRepository.download(galleryId).onFailure { error ->
-                _effects.send(
-                    DownloadsEffect.ShowMessage(error.message ?: "Could not resume download"),
-                )
+            downloadRepository.download(galleryId, restart = true).onFailure { error ->
+                _effects.send(DownloadsEffect.ShowMessage(DownloadsMessage.ResumeFailed))
             }
         }
     }
@@ -241,7 +293,7 @@ class DownloadsViewModel @Inject constructor(
     fun delete(galleryId: Long) {
         viewModelScope.launch {
             downloadRepository.delete(galleryId).onFailure { error ->
-                _effects.send(DownloadsEffect.ShowMessage(error.message ?: "Could not delete"))
+                _effects.send(DownloadsEffect.ShowMessage(DownloadsMessage.DeleteFailed))
             }
             // A deletion can empty the last page; step back so the grid is never
             // blank after removing the only card on it.
@@ -255,8 +307,24 @@ class DownloadsViewModel @Inject constructor(
     }
 
     private companion object {
-        /** Keeps the flows warm across a rotation without holding them forever. */
-        const val STOP_TIMEOUT_MS = 5_000L
+        /**
+         * Grace period for the on-disk list.
+         *
+         * Long, because losing it means re-walking every gallery folder -- and
+         * nothing outside this app can change those folders on Android 11+, so a
+         * stale list has very little opportunity to be wrong. Long enough to
+         * survive a rotation, a short trip to another tab, or a permission
+         * dialog.
+         */
+        const val SAVED_STOP_TIMEOUT_MS = 30_000L
+
+        /**
+         * Grace period for the progress feed.
+         *
+         * Short, because this one polls WorkManager twice a second while it is
+         * alive. A rotation is covered; leaving the screen is not.
+         */
+        const val RUNNING_STOP_TIMEOUT_MS = 2_000L
 
         const val PAGE_SIZE = DownloadsUiState.PAGE_SIZE
     }
@@ -271,7 +339,10 @@ private fun DownloadProgress.toEntry(): DownloadEntry = DownloadEntry(
     thumbnailUrl = thumbnailUrl,
     downloadedPages = downloadedPages,
     pageCount = pageCount,
-    totalBytes = totalBytes,
+    // Not carried over: a size that grows while the transfer runs is not a size
+    // the user can do anything with, and computing it meant walking the folder on
+    // every poll. See the note on `progressFor` in the repository.
+    totalBytes = 0,
     isRunning = true,
 )
 
@@ -293,5 +364,19 @@ private fun DownloadedGallery.toEntry(): DownloadEntry = DownloadEntry(
 )
 
 sealed interface DownloadsEffect {
-    data class ShowMessage(val message: String) : DownloadsEffect
+    data class ShowMessage(val message: DownloadsMessage) : DownloadsEffect
+}
+
+/**
+ * The failures the downloads screen reports in a snackbar.
+ *
+ * Cases, not sentences: resolving them to text is the screen's job, so the wording
+ * follows the selected language. The underlying message is deliberately dropped --
+ * these three all say "the operation did not happen", and a stack-shaped
+ * transport detail would not help anyone decide what to do next.
+ */
+enum class DownloadsMessage {
+    CancelFailed,
+    ResumeFailed,
+    DeleteFailed,
 }

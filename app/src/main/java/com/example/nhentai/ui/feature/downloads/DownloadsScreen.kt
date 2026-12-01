@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
@@ -49,12 +48,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
+import com.example.nhentai.ui.common.formatBytes
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
@@ -129,10 +131,12 @@ fun DownloadsRoute(
         }
     }
 
-    LaunchedEffect(viewModel) {
+    val downloadMessages = downloadsMessageTexts()
+    LaunchedEffect(viewModel, downloadMessages) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is DownloadsEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                is DownloadsEffect.ShowMessage ->
+                    snackbarHostState.showSnackbar(downloadMessages.getValue(effect.message))
             }
         }
     }
@@ -152,13 +156,11 @@ fun DownloadsRoute(
             onCancel = viewModel::cancel,
             onDelete = viewModel::delete,
             onResume = viewModel::resume,
-            onRefresh = viewModel::refresh,
             onFirst = viewModel::goToFirstPage,
             onPrevious = viewModel::goToPreviousPage,
             onNext = viewModel::goToNextPage,
             onLast = viewModel::goToLastPage,
             onGoToPage = viewModel::goToPage,
-            chrome = chrome,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
     }
@@ -172,13 +174,11 @@ private fun DownloadsContent(
     onCancel: (Long) -> Unit,
     onDelete: (Long) -> Unit,
     onResume: (Long) -> Unit,
-    onRefresh: () -> Unit,
     onFirst: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onLast: () -> Unit,
     onGoToPage: (Int) -> Unit,
-    chrome: ChromeVisibility,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -201,13 +201,9 @@ private fun DownloadsContent(
         )
     }
 
-    // The bar's measured height, so the grid can leave room for it and the refresh
-    // button can sit directly above it without a hard-coded offset.
+    // The bar's measured height, so the grid can leave room for it without a
+    // hard-coded offset.
     var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
-
-    // A refresh starts from the top: the list is about to be rebuilt, and scrolling
-    // to the first row makes it obvious that something happened.
-    val scope = rememberCoroutineScope()
 
     // Status-bar height in dp, read as a number rather than applied as an inset
     // modifier, because it has to combine with the grid's own content padding.
@@ -223,9 +219,8 @@ private fun DownloadsContent(
             ) {
                 EmptyState(
                     icon = Icons.Outlined.Download,
-                    title = "No downloads yet",
-                    description = "Open a gallery and tap the download button to save " +
-                        "it for offline reading.",
+                    title = stringResource(R.string.downloads_empty_title),
+                    description = stringResource(R.string.downloads_empty_desc),
                 )
             }
         } else {
@@ -239,10 +234,9 @@ private fun DownloadsContent(
                     // No pill on this screen, so the status-bar inset is the only
                     // thing kept at the top.
                     top = statusBarInset,
-                    // Reserve the bar's measured footprint, plus room for the
-                    // refresh button sitting above it, so the last row is not
-                    // hidden behind either.
-                    bottom = pagerHeight + REFRESH_BUTTON_BLOCK,
+                    // Reserve the bar's measured footprint so the last row is not
+                    // hidden behind it.
+                    bottom = pagerHeight + 12.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -272,35 +266,6 @@ private fun DownloadsContent(
                 onHeightChanged = { pagerHeight = it },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
-        }
-
-        // Above the page bar, and only while the bar is showing -- a refresh
-        // button floating over the empty state would suggest there is something to
-        // reload when there is not.
-        if (!uiState.isEmpty) {
-            FloatingActionButton(
-                onClick = {
-                    scope.launch {
-                        chrome.holdDuringProgrammaticScroll { gridState.scrollToItem(0) }
-                    }
-                    onRefresh()
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(
-                        end = PageBarDefaults.HorizontalInset,
-                        bottom = pagerHeight + REFRESH_BUTTON_GAP,
-                    )
-                    .size(REFRESH_BUTTON_SIZE),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Icon(
-                    Icons.Outlined.Refresh,
-                    contentDescription = "Rescan downloads",
-                    modifier = Modifier.size(REFRESH_ICON_SIZE),
-                )
-            }
         }
     }
 }
@@ -341,8 +306,13 @@ private fun DownloadCard(
             // Space taken on disk, beside the page count. Both figures describe
             // the same gallery, so they belong in the same corner rather than one
             // of them being banished to the caption.
+            //
+            // Only for a finished download. A gallery still arriving has a size
+            // that grows every second, so the number says nothing useful -- and
+            // computing it meant walking the folder on every poll. The page ring
+            // beside it already reports how far the transfer has got.
             trailingBadges = {
-                if (entry.totalBytes > 0) {
+                if (entry.isDownloaded && entry.totalBytes > 0) {
                     CardOverlayPill(text = formatBytes(entry.totalBytes))
                 }
             },
@@ -394,7 +364,7 @@ private fun DeleteDownloadDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete download?") },
+        title = { Text(stringResource(R.string.dialog_delete_download_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -404,17 +374,24 @@ private fun DeleteDownloadDialog(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    buildString {
-                        append("${entry.pageCount} pages")
+                    // Two resources joined with the separator already inside the
+                    // second one: the size clause is optional because it is only
+                    // known for a finished download, and a trailing " · " with
+                    // nothing after it would be worse than omitting the clause.
+                    text = stringResource(R.string.dialog_delete_download_pages, entry.pageCount) +
                         if (entry.totalBytes > 0) {
-                            append(" · ${formatBytes(entry.totalBytes)} will be freed")
-                        }
-                    },
+                            stringResource(
+                                R.string.dialog_delete_download_bytes_freed,
+                                formatBytes(entry.totalBytes),
+                            )
+                        } else {
+                            ""
+                        },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "You will need to download it again to read it offline.",
+                    stringResource(R.string.dialog_delete_download_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -422,11 +399,14 @@ private fun DeleteDownloadDialog(
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("Delete", color = MaterialTheme.colorScheme.error)
+                Text(
+                    text = stringResource(R.string.action_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
@@ -477,7 +457,7 @@ private fun ResumableBadge(
         ) {
             Icon(
                 Icons.Filled.PlayArrow,
-                contentDescription = "Resume download",
+                contentDescription = stringResource(R.string.downloads_cd_resume),
                 modifier = Modifier.size(BADGE_ICON_SIZE),
             )
         }
@@ -504,7 +484,7 @@ private fun DownloadedBadge(
     ) {
         Icon(
             Icons.Filled.DownloadDone,
-            contentDescription = "Downloaded",
+            contentDescription = stringResource(R.string.downloads_cd_downloaded),
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(BADGE_ICON_SIZE),
         )
@@ -568,7 +548,7 @@ private fun DownloadingBadge(
         ) {
             Icon(
                 Icons.Filled.Close,
-                contentDescription = "Cancel download",
+                contentDescription = stringResource(R.string.downloads_cd_cancel),
                 modifier = Modifier.size(BADGE_ICON_SIZE),
             )
         }
@@ -597,35 +577,20 @@ private fun DownloadEntry.asGallery(): Gallery = Gallery(
 )
 
 /**
- * Human-readable size.
+ * The failure notices, as text.
  *
- * Binary units, matching what a file manager shows, so the number the user sees
- * on a card agrees with the one they see when they go looking for the folder.
+ * Resolved in one pass so a notice arriving mid-rebuild comes out in a single
+ * language.
  */
-private fun formatBytes(bytes: Long): String = when {
-    bytes <= 0 -> "0 B"
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
-    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
-    else -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
-}
+@Composable
+private fun downloadsMessageTexts(): Map<DownloadsMessage, String> = mapOf(
+    DownloadsMessage.CancelFailed to stringResource(R.string.downloads_err_cancel),
+    DownloadsMessage.ResumeFailed to stringResource(R.string.downloads_err_resume),
+    DownloadsMessage.DeleteFailed to stringResource(R.string.downloads_err_delete),
+)
 
 private val BADGE_SIZE = 30.dp
 private val BADGE_INSET = 6.dp
 private val BADGE_ICON_SIZE = 16.dp
 
-/** Diameter of the refresh button. A little smaller than the detail screen's FABs. */
-private val REFRESH_BUTTON_SIZE = 48.dp
 
-private val REFRESH_ICON_SIZE = 22.dp
-
-/** Gap between the refresh button and the top edge of the page bar. */
-private val REFRESH_BUTTON_GAP = 12.dp
-
-/**
- * Space the grid reserves below the page bar for the refresh button.
- *
- * The button sits *above* the bar, so the content padding has to skip both or the
- * last row ends up behind one of them.
- */
-private val REFRESH_BUTTON_BLOCK = REFRESH_BUTTON_SIZE + REFRESH_BUTTON_GAP

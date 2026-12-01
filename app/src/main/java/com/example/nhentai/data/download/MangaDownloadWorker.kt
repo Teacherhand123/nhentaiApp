@@ -54,6 +54,14 @@ class MangaDownloadWorker @AssistedInject constructor(
     private val paths: DownloadPaths,
     private val metaStore: DownloadMetaStore,
     private val reachability: ServerReachability,
+    /**
+     * How the worker tells the user what happened.
+     *
+     * Injected rather than reported through WorkManager's own `output`, because a
+     * terminal `Result` carries no message and nothing observes it: the downloads
+     * screen reads the filesystem, not the work record.
+     */
+    private val events: DownloadEvents,
 ) : CoroutineWorker(context, params) {
 
     private val permits = Semaphore(MAX_CONCURRENT_PAGES)
@@ -83,6 +91,10 @@ class MangaDownloadWorker @AssistedInject constructor(
             // to finish or remove it -- so one is written from what the folder
             // alone can say.
             ensureDescribable(galleryId)
+            // Reported, not just logged. This is the *most* likely failure a user
+            // will hit -- a proxy that went away, a tunnel that dropped -- and it
+            // is the one they can fix, so silence here would be the worst case.
+            events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
             return@withContext Result.failure()
         }
 
@@ -99,9 +111,31 @@ class MangaDownloadWorker @AssistedInject constructor(
             if (error.isConnectivityFailure()) {
                 Log.w(TAG, "server unreachable, not retrying gallery $galleryId")
                 ensureDescribable(galleryId)
+                // Same reasoning as the probe above: this is the first request, so
+                // a dead route fails it before any page is attempted, and retrying
+                // would only cost the full API timeout five times over.
+                events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
                 return@withContext Result.failure()
             }
-            return@withContext retryOrFail()
+            // A failure that is *not* connectivity gets the normal retry budget,
+            // so the user is only told once that budget is spent.
+            val result = retryOrFail()
+            if (runAttemptCount + 1 >= MAX_ATTEMPTS) {
+                events.emit(DownloadEvent.Failed(galleryId, unreachable = false))
+            }
+            return@withContext result
+        }
+
+        // Work out what is still missing before publishing anything.
+        //
+        // The order matters. `setProgress` replaces the whole `Data`, so an update
+        // that omitted the page count would *erase* it -- and a caller reading the
+        // work info in that window would see no progress and fall back to walking
+        // the folder. Counting first means the first update already carries the
+        // real figure, including the pages an earlier run left behind.
+        val onDisk = paths.existingPages(galleryId)
+        val missing = detail.pages.filterNot { page ->
+            onDisk[page.number]?.let { it.length() > 0 } == true
         }
 
         // Publish what the gallery is before fetching anything.
@@ -109,18 +143,15 @@ class MangaDownloadWorker @AssistedInject constructor(
         // The metadata file is only written once every page is in, so until then
         // the downloads screen has no way to know how long the bar should be --
         // it would sit on an indeterminate spinner for the whole transfer. The
-        // page count and the title are already known at this point, so they are
-        // reported through the work info, which the repository polls.
+        // page count, the title and how much is already on disk are all known at
+        // this point, so they are reported through the work info.
         setProgress(
-            workDataOf(
-                // Repeats the gallery id here rather than relying on the input
-                // data: the repository finds running downloads through the
-                // progress of every tagged request, and the input data is not
-                // part of that.
-                KEY_GALLERY_ID to galleryId,
-                PROGRESS_PAGE_COUNT to detail.pages.size,
-                PROGRESS_TITLE to detail.prettyTitle,
-                PROGRESS_THUMBNAIL to detail.thumbnailUrl,
+            progressData(
+                galleryId = galleryId,
+                pageCount = detail.pages.size,
+                downloadedPages = detail.pages.size - missing.size,
+                title = detail.prettyTitle,
+                thumbnailUrl = detail.thumbnailUrl,
             ),
         )
 
@@ -131,23 +162,19 @@ class MangaDownloadWorker @AssistedInject constructor(
         // anywhere else -- a cancelled coroutine, a killed process, an early return
         // on a dead route -- left pages on disk that nothing could describe, so the
         // downloads screen showed nothing and the bytes could not be resumed or
-        // deleted. Writing a partial record here means every page that lands from
+        // deleted. Writing a partial record here means every page that lands from
         // now on already has a gallery attached to it.
         writeMeta(galleryId, detail, complete = false)
 
-        val onDisk = paths.existingPages(galleryId)
-        val missing = detail.pages.filterNot { page ->
-            onDisk[page.number]?.let { it.length() > 0 } == true
-        }
-
         Log.d(TAG, "gallery $galleryId: ${detail.pages.size} pages, ${missing.size} to fetch")
 
-        val outcome = downloadAll(galleryId, missing)
+        val outcome = downloadAll(galleryId, missing, totalPages = detail.pages.size)
 
         // Every page present: write the metadata that makes the folder readable.
         if (outcome.failedPages.isEmpty()) {
             writeMeta(galleryId, detail, complete = true)
             Log.d(TAG, "gallery $galleryId complete")
+            events.emit(DownloadEvent.Completed(galleryId))
             Result.success()
         } else {
             Log.w(
@@ -175,11 +202,23 @@ class MangaDownloadWorker @AssistedInject constructor(
                 // requests. The download stops here and waits to be resumed by
                 // hand, which is also the only way the user learns what happened.
                 Log.w(TAG, "gallery $galleryId: giving up until the server is reachable")
+                events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
                 Result.failure()
             } else {
                 // Some pages failing is worth another run: the ones that succeeded
                 // are skipped next time, so a retry only costs the stragglers.
-                retryOrFail()
+                //
+                // The user is only told once the retry budget is spent -- a notice
+                // per attempt would say "failed" five times for one download that
+                // eventually succeeds.
+                // `Result.Failure` is internal to WorkManager, so the decision is
+                // made on the same condition `retryOrFail` uses rather than by
+                // inspecting the returned value.
+                val outOfAttempts = runAttemptCount + 1 >= MAX_ATTEMPTS
+                if (outOfAttempts) {
+                    events.emit(DownloadEvent.Failed(galleryId, unreachable = false))
+                }
+                if (outOfAttempts) Result.failure() else Result.retry()
             }
         }
     }
@@ -255,9 +294,22 @@ class MangaDownloadWorker @AssistedInject constructor(
     private suspend fun downloadAll(
         galleryId: Long,
         pages: List<GalleryPage>,
+        totalPages: Int,
     ): DownloadOutcome {
         val failed = ConcurrentLinkedQueue<Int>()
         val consecutiveFailures = AtomicInteger(0)
+
+        // How many pages are on disk, published as the run proceeds.
+        //
+        // The downloads screen used to learn this by walking the gallery folder
+        // twice a second. That is a directory scan per tick per running download,
+        // which is wasteful when the worker already knows the number: it is the
+        // count of pages it has finished, plus whatever an earlier run left behind.
+        // Publishing it here turns the screen's read into a field lookup.
+        //
+        // Seeded from the same figure the initial `setProgress` used, so the
+        // counter continues from it rather than starting over.
+        val completed = AtomicInteger(totalPages - pages.size)
 
         try {
             coroutineScope {
@@ -300,6 +352,22 @@ class MangaDownloadWorker @AssistedInject constructor(
                             } else {
                                 // Anything that worked proves the route is alive.
                                 consecutiveFailures.set(0)
+
+                                // Publish the running count for the downloads
+                                // screen. Two coroutines can finish at once (the
+                                // semaphore allows it), so the increment is atomic
+                                // and the value read back is whatever the last one
+                                // left -- monotonic, never a step backwards.
+                                val done = completed.incrementAndGet()
+                                setProgress(
+                                    progressData(
+                                        galleryId = galleryId,
+                                        pageCount = totalPages,
+                                        downloadedPages = done,
+                                        title = null,
+                                        thumbnailUrl = null,
+                                    ),
+                                )
                             }
                         }
                     }
@@ -454,15 +522,49 @@ class MangaDownloadWorker @AssistedInject constructor(
         const val KEY_GALLERY_ID = "gallery_id"
 
         /**
-         * Progress keys published once the gallery's detail has been fetched.
+         * Progress keys published about the gallery being downloaded.
          *
-         * These describe the gallery rather than how far it has got: how many
-         * pages are on disk is read from the filesystem by the repository, since
-         * that figure is the one that stays correct across a process death.
+         * [PROGRESS_DOWNLOADED_PAGES] is the one the downloads screen reads its
+         * progress ring from. It is published as pages land rather than counted
+         * from the filesystem by the repository, which used to walk the folder
+         * twice a second per running download to get the same number.
+         *
+         * [KEY_GALLERY_ID] rides along on every update because WorkManager keeps
+         * one `Data` object per request: a later `setProgress` replaces the whole
+         * thing, so anything the reader needs must be in every call.
          */
         const val PROGRESS_PAGE_COUNT = "progress_page_count"
+        const val PROGRESS_DOWNLOADED_PAGES = "progress_downloaded_pages"
         const val PROGRESS_TITLE = "progress_title"
         const val PROGRESS_THUMBNAIL = "progress_thumbnail"
+
+        /**
+         * Builds one progress update.
+         *
+         * A single function rather than `workDataOf` at each call site, because
+         * every update has to carry the *complete* set of keys: WorkManager stores
+         * one `Data` per request and replaces it wholesale, so an update that
+         * omitted the title would erase it and the card would lose its name
+         * halfway through the download.
+         *
+         * Null means "not known in this update", which is only true for the first
+         * one (no pages yet) and the per-page ones (title already published).
+         */
+        fun progressData(
+            galleryId: Long,
+            pageCount: Int,
+            downloadedPages: Int?,
+            title: String?,
+            thumbnailUrl: String?,
+        ): androidx.work.Data = workDataOf(
+            KEY_GALLERY_ID to galleryId,
+            PROGRESS_PAGE_COUNT to pageCount,
+            *(buildList {
+                downloadedPages?.let { add(PROGRESS_DOWNLOADED_PAGES to it) }
+                title?.let { add(PROGRESS_TITLE to it) }
+                thumbnailUrl?.let { add(PROGRESS_THUMBNAIL to it) }
+            }.toTypedArray()),
+        )
 
         /**
          * Pages fetching at once.
@@ -504,13 +606,15 @@ class MangaDownloadWorker @AssistedInject constructor(
         /**
          * Attempts before the coordinator stops retrying.
          *
-         * Higher than it looks: WorkManager backs off exponentially (30s, 60s,
-         * 120s...), so five attempts spans over an hour of a dropped connection
-         * coming back. Giving up after three abandoned the download inside two
-         * minutes, which is shorter than a tunnel.
+         * WorkManager backs off exponentially from its default 30-second base, so
+         * the waits between five attempts are 30s, 60s, 120s and 240s -- about
+         * seven and a half minutes in total. (This comment used to claim "over an
+         * hour"; the arithmetic does not support that, and the figure in the
+         * database is 30 000ms.)
          *
          * Once this budget is spent the gallery is left as a partial download in
-         * the downloads screen, where it can be resumed by hand.
+         * the downloads screen, where resume replaces the exhausted request
+         * instead of being ignored by it.
          */
         const val MAX_ATTEMPTS = 5
 

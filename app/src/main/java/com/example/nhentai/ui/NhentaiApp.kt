@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -89,6 +90,17 @@ fun NhentaiApp(
         events = sessionEventsViewModel.events,
         snackbarHostState = sessionSnackbarHost,
     )
+
+    // Downloads are announced with a banner from the top rather than a snackbar:
+    // theirs is news the user is not waiting for, and the bottom of the screen is
+    // already occupied by the page bar, the navigation bar and, on a detail
+    // screen, the floating buttons.
+    //
+    // The host itself is rendered inside the root `Box` below, not here: a
+    // composable called at this level emits into the parent scope, which is this
+    // function's, and the banner would have been laid out behind the scaffold
+    // rather than over it.
+    val downloadEventsViewModel: DownloadEventHolder = hiltViewModel()
 
     // The bottom bar is hidden on immersive destinations such as the reader.
     val showBottomBar = currentDestination?.hierarchy?.any { dest ->
@@ -340,9 +352,29 @@ fun NhentaiApp(
         StatusBarScrim(modifier = Modifier.align(Alignment.TopCenter))
 
         // Last child, so it draws over everything including the bottom bar.
+        //
+        // Session warnings stay a snackbar: they are rare, they need a dismissal
+        // the user can reach, and nothing competes with them at the bottom because
+        // the download notices moved to the top of the screen.
         SnackbarHost(
             hostState = sessionSnackbarHost,
             modifier = Modifier.align(Alignment.BottomCenter),
+        )
+
+        // Above the scaffold, aligned to the top edge. Declared here rather than at
+        // the top of the function so it is a child of this `Box` -- the one place
+        // that stacks over the navigation graph.
+        DownloadEventHost(
+            events = downloadEventsViewModel.events,
+            onOpenDownloads = {
+                // The completion notice offers "View", and the only sensible place
+                // to view a finished download is the tab that lists them. Switching
+                // tabs rather than pushing a screen keeps back doing what it always
+                // does.
+                chrome.reset()
+                navController.navigateToTopLevel(TopLevelDestination.DOWNLOADS)
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
         )
     }
 }

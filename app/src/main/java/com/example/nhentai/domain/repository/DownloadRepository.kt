@@ -36,8 +36,13 @@ interface DownloadRepository {
      * of finding out from a notification about a worker that ran and gave up. It is
      * also what keeps a device behind a dead proxy from burning through the
      * retry budget.
+     *
+     * @param restart true to replace any existing request for this gallery instead
+     *   of leaving it alone. This is what makes a resumable card's play button work
+     *   when the previous request is wedged -- see [download] in the
+     *   implementation for why "leave it alone" is not enough on its own.
      */
-    suspend fun download(galleryId: Long): Result<Unit>
+    suspend fun download(galleryId: Long, restart: Boolean = false): Result<Unit>
 
     /** Stops a running download and removes whatever pages have landed. */
     suspend fun cancel(galleryId: Long): Result<Unit>

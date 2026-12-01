@@ -9,6 +9,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.example.nhentai.data.download.DownloadEvent
+import com.example.nhentai.data.download.DownloadEvents
 import com.example.nhentai.data.download.MangaDownloadWorker
 import com.example.nhentai.data.download.ServerReachability
 import com.example.nhentai.data.download.galleryBytes
@@ -74,6 +76,8 @@ class DownloadRepositoryImpl @Inject constructor(
     private val reachability: ServerReachability,
     private val readingProgress: ReadingProgressStore,
     private val storageQuota: StorageQuota,
+    /** Announced to the UI; the worker reports completion and failure itself. */
+    private val events: DownloadEvents,
 ) : DownloadRepository {
 
     private val workManager: WorkManager get() = WorkManager.getInstance(context)
@@ -269,7 +273,8 @@ class DownloadRepositoryImpl @Inject constructor(
         .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
 
-    override suspend fun download(galleryId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun download(galleryId: Long, restart: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
         if (isCompleteOnDisk(galleryId)) {
             return@withContext Result.success(Unit)
         }
@@ -283,6 +288,12 @@ class DownloadRepositoryImpl @Inject constructor(
         // noticeable in the good one, and lets this return a real error.
         if (!reachability.isReachable()) {
             Log.w(TAG, "not queueing $galleryId: server unreachable")
+            // A plain IOException rather than a typed failure, and that is
+            // deliberate: the UI's job is to say "cannot reach the server", and
+            // it decides that from the *exception type* -- a ConnectException or
+            // SocketException is already what this path produces further down.
+            // The text here is a developer-facing hint that never reaches a
+            // screen; see `Throwable.toDownloadMessage` in DetailViewModel.
             return@withContext Result.failure(
                 IOException("Server unreachable \u2014 check your connection or proxy"),
             )
@@ -297,6 +308,10 @@ class DownloadRepositoryImpl @Inject constructor(
         val quota = storageQuota.check()
         if (quota is QuotaCheck.Exceeded) {
             Log.w(TAG, "not queueing $galleryId: storage limit reached")
+            // Same reasoning as the probe above: the type is what the UI reads.
+            // `IllegalStateException` is not one of the connectivity failures, so
+            // the detail screen maps it to its generic "could not start download"
+            // notice rather than repeating this English sentence.
             return@withContext Result.failure(
                 IOException(
                     "Storage limit reached \u2014 delete a download or raise the limit",
@@ -321,6 +336,28 @@ class DownloadRepositoryImpl @Inject constructor(
             .build()
 
         runCatching {
+            if (restart) {
+                // Drop whatever request is already registered for this gallery
+                // before adding a new one.
+                //
+                // `ExistingWorkPolicy.KEEP` -- the right default -- silently
+                // ignores the new request when one already exists. That is correct
+                // for a second tap on a download that is genuinely running, and
+                // wrong for the case this parameter exists for: a request that is
+                // stuck in ENQUEUED, never picked up again by JobScheduler, which
+                // no amount of tapping can revive because KEEP keeps discarding
+                // the replacement. Deleting first is the only way out of that
+                // state, and it is safe here because the pages already on disk are
+                // left alone -- the worker resumes from the folder, not from the
+                // work record.
+                //
+                // Not awaited: the new request is unique-work, so it takes the
+                // place of the old one as soon as both operations land, and
+                // blocking the caller on a database round trip would make the
+                // play button feel stalled for no gain.
+                workManager.cancelUniqueWork(coordinatorName(galleryId))
+            }
+
             workManager
                 .beginUniqueWork(
                     coordinatorName(galleryId),
@@ -328,7 +365,12 @@ class DownloadRepositoryImpl @Inject constructor(
                     request,
                 )
                 .enqueue()
-            Unit
+
+            // Announced here rather than from the worker: this is the moment the
+            // app accepted the request, and the worker may not start for minutes
+            // if the network constraint is unmet. The user needs to know their tap
+            // did something now, not when a job happens to be scheduled.
+            events.emit(DownloadEvent.Started(galleryId))
         }.onFailure { Log.w(TAG, "could not queue $galleryId", it) }
     }
 
@@ -362,6 +404,10 @@ class DownloadRepositoryImpl @Inject constructor(
             // user asked for.
             paths.deleteGallery(galleryId)
             notifyDiskChanged()
+            // Only reported once the pages are actually gone: the user pressed a
+            // cross, and "cancelled" should mean the space was freed, not that a
+            // signal was queued.
+            events.emit(DownloadEvent.Cancelled(galleryId))
         }
     }
 
@@ -455,12 +501,24 @@ class DownloadRepositoryImpl @Inject constructor(
         // or never started.
         if (!dir.exists() && coordinator == null) return null
 
-        // One directory pass yields both figures. Counting files and summing their
-        // sizes separately would scan the gallery twice per tick, five times a
-        // second, for a number that is always wanted alongside the other.
-        val pages = if (dir.exists()) paths.existingPages(galleryId) else emptyMap()
-        val onDisk = pages.count { it.value.length() > 0 }
-        val bytes = pages.values.sumOf { it.length() }
+        // The page count comes from the coordinator, which published it after
+        // fetching the gallery's detail; the filesystem is only consulted when
+        // there is no coordinator to ask.
+        //
+        // This used to walk the folder on every poll -- twice a second, per running
+        // download -- to count the pages that had landed. The worker already knows
+        // that number (it is the pages it has finished) and now publishes it, so
+        // the read here is a field lookup instead of a directory scan.
+        //
+        // The fallback covers the window between queueing a gallery and the worker
+        // publishing its first progress update -- about a second, during which the
+        // folder may already hold pages from an earlier run.
+        val onDisk = coordinator?.downloadedPages
+            ?: if (dir.exists()) {
+                paths.existingPages(galleryId).count { it.value.length() > 0 }
+            } else {
+                0
+            }
 
         return DownloadProgress(
             galleryId = galleryId,
@@ -472,7 +530,16 @@ class DownloadRepositoryImpl @Inject constructor(
             thumbnailUrl = coordinator?.thumbnailUrl
                 ?: meta?.let { coverUrlFor(it.mediaId) }
                 .orEmpty(),
-            totalBytes = bytes,
+            // Deliberately zero.
+            //
+            // The card used to show how many bytes had landed so far, which meant
+            // summing every page file on every poll. The number was also not worth
+            // having: it grows the whole time the gallery is arriving, so it never
+            // reads as "this is how big this is" -- the page ring beside it already
+            // answers "how far along". A size is shown once the download finishes,
+            // where it is a fact rather than a moving target, and by then it comes
+            // from the metadata instead of the filesystem.
+            totalBytes = 0,
         )
     }
 
@@ -527,6 +594,11 @@ class DownloadRepositoryImpl @Inject constructor(
 
         return CoordinatorInfo(
             pageCount = pageCount,
+            // Null rather than zero when absent: zero is a real answer (nothing
+            // landed yet) and has to be distinguishable from "not published".
+            downloadedPages = progress
+                .getInt(MangaDownloadWorker.PROGRESS_DOWNLOADED_PAGES, NOT_PUBLISHED)
+                .takeIf { it != NOT_PUBLISHED },
             title = progress.getString(MangaDownloadWorker.PROGRESS_TITLE).orEmpty(),
             thumbnailUrl = progress.getString(MangaDownloadWorker.PROGRESS_THUMBNAIL).orEmpty(),
         )
@@ -548,6 +620,14 @@ class DownloadRepositoryImpl @Inject constructor(
     /** What a running coordinator knows about its gallery. */
     private data class CoordinatorInfo(
         val pageCount: Int,
+        /**
+         * Pages the worker has completed, or null when it has not said yet.
+         *
+         * Distinct from zero: the first update (right after the detail is
+         * fetched) has a page count but no progress, and falling back to the
+         * filesystem for that one tick is correct.
+         */
+        val downloadedPages: Int?,
         val title: String,
         val thumbnailUrl: String,
     )
@@ -555,7 +635,21 @@ class DownloadRepositoryImpl @Inject constructor(
     private companion object {
         const val TAG = "Downloads"
 
-        /** Re-read interval while a download is running. */
+        /**
+         * Sentinel for "the worker has not published a page count yet".
+         *
+         * Any negative value works; `Data.getInt` requires *some* default.
+         */
+        const val NOT_PUBLISHED = -1
+
+        /**
+         * How often WorkManager is polled while a download is running.
+         *
+         * Only the work queue is polled now, not the gallery folder: the worker
+         * publishes its page count as pages land, so a tick is a `getWorkInfosByTag`
+         * call rather than a directory scan. The interval is kept short because the
+         * ring on the card should track the transfer, and the call is cheap.
+         */
         const val POLL_INTERVAL_MS = 500L
 
         /**
