@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -37,6 +38,16 @@ fun FloatingPill(
      * own metrics change.
      */
     onHeightChanged: (Dp) -> Unit = {},
+    /**
+     * Surface colour.
+     *
+     * Almost every pill is the plain translucent surface, which is what the
+     * default gives. It is a parameter at all because the search screen's sort
+     * chips sit in a row where the selected one has to be visibly *filled* — a
+     * row of identical pills with only the text weight changing reads as five
+     * buttons that happen to be near each other rather than as a selection.
+     */
+    color: Color = MaterialTheme.colorScheme.surface.copy(alpha = SURFACE_ALPHA),
     /** Applied inside the pill, wrapping the content. */
     content: @Composable () -> Unit,
 ) {
@@ -47,7 +58,7 @@ fun FloatingPill(
             onHeightChanged(with(density) { size.height.toDp() })
         },
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = SURFACE_ALPHA),
+        color = color,
         tonalElevation = TONAL_ELEVATION,
         shadowElevation = SHADOW_ELEVATION,
     ) {

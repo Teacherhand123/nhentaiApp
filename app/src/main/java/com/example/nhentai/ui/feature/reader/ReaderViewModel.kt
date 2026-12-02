@@ -159,11 +159,17 @@ class ReaderViewModel @Inject constructor(
      * page 12. Otherwise the remembered position is used, so returning to a gallery
      * continues where it was left. Falling back to the first page covers a gallery
      * that has never been opened.
+     *
+     * A gallery remembered as *finished* also opens at the first page. Its stored
+     * page is the last one, and honouring that literally would drop the reader at the
+     * end of a book it has already read -- with no way back except scrolling. Starting
+     * over is the only useful interpretation of "open the gallery I finished".
      */
     private suspend fun resolveStartIndex(pageCount: Int): Int {
-        val page = requestedPage
-            ?: readingProgress.progressFor(galleryId)?.page
-            ?: 1
+        val remembered = readingProgress.progressFor(galleryId)
+        val resumePage = if (remembered?.isFinished == true) null else remembered?.page
+
+        val page = requestedPage ?: resumePage ?: 1
         return (page - 1).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
     }
 

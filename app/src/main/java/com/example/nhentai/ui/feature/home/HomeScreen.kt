@@ -1,8 +1,5 @@
 package com.example.nhentai.ui.feature.home
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,12 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +56,9 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
+import com.example.nhentai.ui.component.RoundActionButton
+import com.example.nhentai.ui.component.RoundActionDefaults
+import com.example.nhentai.ui.component.SearchQueryDialog
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
@@ -76,8 +73,14 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
 @Composable
 fun HomeRoute(
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
-    /** Opens the search screen; the button at the top is only an entry point. */
-    onSearchClick: () -> Unit,
+    /**
+     * Opens the search screen for a query typed in the dialog.
+     *
+     * It takes the text rather than being a bare navigation callback because the
+     * dialog is a text editor: the whole point of opening it is to come out with a
+     * query, and the caller is the one that knows where results live.
+     */
+    onSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: HomeViewModel = hiltViewModel(),
@@ -89,6 +92,15 @@ fun HomeRoute(
     // model means a rotation simply dismisses it rather than restoring a sheet
     // over a grid that has since been reloaded.
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
+
+    // Whether the search dialog is up.
+    //
+    // Held here rather than in HomeContent so it is a sibling of the grid instead of
+    // a child of it: a dialog nested inside a layout is still positioned by that
+    // layout. Local rather than in the view model because it is transient UI state
+    // with no meaning beyond the screen -- a rotation closing it is better than
+    // restoring a dialog over a feed that has since been reloaded.
+    var showSearchDialog by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Survives leaving the composition.
     //
@@ -196,7 +208,7 @@ fun HomeRoute(
         innerPadding
         HomeContent(
             uiState = uiState,
-            onSearchClick = onSearchClick,
+            onSearchClick = { showSearchDialog = true },
             onGalleryClick = onGalleryClick,
             onRetry = {
                 viewModel.retry()
@@ -223,12 +235,31 @@ fun HomeRoute(
                 onDismiss = { showFilterSheet = false },
             )
         }
+
+        if (showSearchDialog) {
+            SearchQueryDialog(
+                // Seeded with the feed's own filter as a query, so the dialog opens
+                // on the search that matches what is on screen instead of an empty
+                // box -- the two are the same query expressed two ways.
+                initial = "",
+                onConfirm = { query ->
+                    showSearchDialog = false
+                    // Results belong on the search screen: it is the only place with
+                    // sort, paging and syntax feedback, and the feed has none of
+                    // those. Pushed rather than switched to a tab so back returns
+                    // here.
+                    onSearch(query)
+                },
+                onDismiss = { showSearchDialog = false },
+            )
+        }
     }
 }
 
 @Composable
 private fun HomeContent(
     uiState: HomeUiState,
+    /** Opens the search dialog. */
     onSearchClick: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
     onRetry: () -> Unit,
@@ -254,7 +285,15 @@ private fun HomeContent(
     // lands, and the grid reserves exactly that. Seeded with the status-bar inset
     // plus the button's own offset rather than 0, so the first frame does not
     // reserve nothing and then jump once the real height arrives.
-    var pillHeight by remember { mutableStateOf(SEARCH_BUTTON_SIZE + PILL_TOP_OVERLAP) }
+    // The same "air under the status bar" the buttons had, so they do not start
+    // flush against the scrim's lower edge and read as one block with it.
+    //
+    // Read rather than applied through `windowInsetsPadding`: the offset is also
+    // handed to each button as a number, because a modifier cannot be combined
+    // with a translated child.
+    val topOffset = statusBarInset + PILL_TOP_OVERLAP
+
+    var pillHeight by remember { mutableStateOf(RoundActionDefaults.ButtonSize + PILL_TOP_OVERLAP) }
 
     // Same treatment for the pager: measured instead of assumed.
     //
@@ -365,18 +404,26 @@ private fun HomeContent(
             // top of the screen on the left.
             //
             // The funnel sits outermost because it changes what the feed *is*,
-            // where search opens a screen that replaces it; putting the destructive
+            // where search pushes a screen that replaces it; putting the destructive
             // one nearest the edge keeps the two from being confused.
+            //
+            // `end = GRID_SPACING` is what lines the buttons up with the cards.
+            // The grid keeps a 12dp margin on both sides, and without the same
+            // margin here the buttons sat flush against the screen edge -- visibly
+            // further right than every card below them.
             Row(
-                modifier = Modifier.align(Alignment.TopEnd),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = GRID_SPACING),
                 horizontalArrangement = Arrangement.spacedBy(BUTTON_GAP),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                HomeRoundButton(
+                RoundActionButton(
                     icon = Icons.Outlined.FilterAlt,
                     contentDescription = stringResource(R.string.home_filter_cd),
                     onClick = onFilterClick,
                     visibility = chromeFraction,
+                    topOffset = topOffset,
                     onHeightChanged = { pillHeight = it },
                     // A dot rather than a count: what matters at a glance is that
                     // the feed is narrowed at all, and a number would invite the
@@ -384,11 +431,12 @@ private fun HomeContent(
                     showBadge = uiState.hasActiveFilter,
                 )
 
-                HomeRoundButton(
+                RoundActionButton(
                     icon = Icons.Filled.Search,
                     contentDescription = stringResource(R.string.nav_search),
                     onClick = onSearchClick,
                     visibility = chromeFraction,
+                    topOffset = topOffset,
                 )
             }
 
@@ -419,109 +467,6 @@ private fun HomeContent(
 }
 
 /**
- * Round button that opens the search screen.
- *
- * It used to be a full-width pill containing a read-only copy of the search field.
- * That read as an editable field that refused to accept typing, and it covered the
- * artwork across the whole top of the screen. A round button says "an action"
- * rather than "an input", costs a fraction of the space, and sits in the corner
- * next to the content instead of on top of it.
- *
- * The height is reported upward so the grid reserves exactly what this occupies
- * rather than a guess at it.
- */
-@Composable
-private fun HomeRoundButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    /** 1f = fully shown, 0f = scrolled away. */
-    visibility: Float,
-    modifier: Modifier = Modifier,
-    onHeightChanged: (Dp) -> Unit = {},
-    /** Draws a small accent dot when the control has something to report. */
-    showBadge: Boolean = false,
-) {
-    val density = LocalDensity.current
-
-    var measuredHeight by remember { mutableStateOf(0.dp) }
-
-    // The same "air under the status bar" the pill had, so the control does not
-    // start flush against the scrim's lower edge and read as one block with it.
-    //
-    // Read rather than applied through `windowInsetsPadding`: the offset is also
-    // needed as a number for the slide below, and a modifier cannot be combined
-    // with a translated parent.
-    val topOffset = with(density) { WindowInsets.statusBars.getTop(this).toDp() } +
-        PILL_TOP_OVERLAP
-
-    // Sliding up and fading out together, driven by the same fraction the bottom
-    // bar uses, so the two move as one system rather than as two controls that
-    // happen to animate at the same time. A small overshoot sends it just past
-    // the screen edge so no sliver is left hanging under the status bar once it
-    // is fully hidden.
-    val slide = with(density) { (SEARCH_BUTTON_SIZE + PILL_SLIDE_OVERSHOOT).toPx() }
-    val translation = -slide * (1f - visibility.coerceIn(0f, 1f))
-
-    Box(modifier = modifier.padding(top = topOffset)) {
-        Surface(
-            modifier = Modifier
-                .size(SEARCH_BUTTON_SIZE)
-                .graphicsLayer {
-                    translationY = translation
-                    alpha = visibility.coerceIn(0f, 1f)
-                }
-                .onSizeChanged { size ->
-                    val height = with(density) { size.height.toDp() } + topOffset
-                    if (height != measuredHeight) {
-                        measuredHeight = height
-                        onHeightChanged(height)
-                    }
-                },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = SEARCH_BUTTON_ALPHA),
-            tonalElevation = SEARCH_BUTTON_TONAL_ELEVATION,
-            shadowElevation = SEARCH_BUTTON_SHADOW_ELEVATION,
-        ) {
-            Box(
-                modifier = Modifier
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        // A circular ripple would be clipped to the square bounds
-                        // of this box; an unbounded one spills past the circle's
-                        // edge, which is what makes it read as a circle.
-                        indication = androidx.compose.material3.ripple(
-                            bounded = false,
-                            radius = SEARCH_BUTTON_SIZE / 2,
-                        ),
-                        onClick = onClick,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(BUTTON_ICON_SIZE),
-                )
-            }
-        }
-
-        // Drawn outside the button's surface so it is not clipped by the circle.
-        if (showBadge) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .graphicsLayer { alpha = visibility.coerceIn(0f, 1f) }
-                    .size(BADGE_SIZE)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
-            )
-        }
-    }
-}
-
-/**
  * Edge spacing of the gallery grid.
  *
  * Used for the grid's content padding and its item spacing, and for the search
@@ -537,36 +482,7 @@ private val GRID_SPACING = 12.dp
  * this row and must not keep a second copy of the numbers.
  */
 private val PILL_TOP_OVERLAP: Dp get() = HomeChrome.TopOverlap
-private val SEARCH_BUTTON_SIZE: Dp get() = HomeChrome.ButtonSize
 private val BUTTON_GAP: Dp get() = HomeChrome.ButtonGap
-
-/** Icon size inside a round button; leaves a comfortable ring of surface. */
-private val BUTTON_ICON_SIZE = 22.dp
-
-/** Diameter of the "something is filtered" dot. */
-private val BADGE_SIZE = 10.dp
-
-/**
- * How far past its own height the button travels when hidden.
- *
- * Without this the control stops exactly at its resting top edge, leaving a
- * hairline of the circle under the status bar. A few dp of overshoot sends it
- * cleanly off screen; the slide is short enough that the extra distance is not
- * perceptible.
- */
-private val PILL_SLIDE_OVERSHOOT = 8.dp
-
-/**
- * Opacity of the button's surface.
- *
- * Nearly opaque, matching the page bar and the old pill: enough of the artwork
- * shows through that the button feels attached to the page rather than pasted on,
- * while the magnifier stays legible over a light cover.
- */
-private const val SEARCH_BUTTON_ALPHA = 0.94f
-
-private val SEARCH_BUTTON_TONAL_ELEVATION = 3.dp
-private val SEARCH_BUTTON_SHADOW_ELEVATION = 6.dp
 
 /**
  * The failure notices, as text.

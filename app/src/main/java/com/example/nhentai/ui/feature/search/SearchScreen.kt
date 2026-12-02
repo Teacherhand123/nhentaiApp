@@ -4,21 +4,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,15 +36,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -51,6 +57,8 @@ import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.ui.common.searchLabel
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.FloatingPill
+import com.example.nhentai.ui.component.RoundActionButton
+import com.example.nhentai.ui.component.RoundActionDefaults
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.feature.home.GalleryCard
@@ -144,6 +152,14 @@ fun SearchRoute(
     SearchContent(
         uiState = uiState,
         onQueryChange = viewModel::onQueryChange,
+        onSubmit = {
+            // Ask first, then collapse. A malformed query is rejected inside the view
+            // model's `submit` without bumping the counter and without loading, so
+            // the box has to stay open for the user to fix the term -- which is why
+            // the collapse lives in SearchContent, keyed on the counter, rather than
+            // here where it would run regardless of whether a search started.
+            viewModel.submit()
+        },
         onSortChange = viewModel::onSortChange,
         onExampleClick = viewModel::applyExample,
         onClear = viewModel::clear,
@@ -164,6 +180,7 @@ fun SearchRoute(
 private fun SearchContent(
     uiState: SearchUiState,
     onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
     onSortChange: (GallerySortOrder) -> Unit,
     onExampleClick: (String) -> Unit,
     onClear: () -> Unit,
@@ -185,6 +202,62 @@ private fun SearchContent(
     }
 
     val density = LocalDensity.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // Whether the field has the caret. Drives the header's layout *and* its scroll
+    // behaviour: a field being typed into takes the whole row and pins the header.
+    var fieldFocused by remember { mutableStateOf(false) }
+
+    // Whether the screen is in its no-results state, where the field owns the row.
+    //
+    // Once a search has run the header belongs to the results -- chips and a round
+    // button -- and changing the query happens through that button's dialog. Before
+    // any search there is nothing to show but the field itself, so it keeps the row
+    // and the user lands ready to type (see the focus effect below).
+    //
+    // Cleared on submit so the chips and the button come back the moment there are
+    // results to look at.
+    var boxOpen by remember { mutableStateOf(uiState.activeQuery.isNotEmpty() || !uiState.hasSearched) }
+
+    // Whether the search dialog is up.
+    //
+    // Once results are on screen the header belongs to the results -- chips and a
+    // button -- and asking for a different query is an interruption of that, not a
+    // permanent editor squeezed into the corner. A dialog says so: it takes the
+    // whole width for typing and then gets out of the way again.
+    var showSearchDialog by remember { mutableStateOf(false) }
+
+    // Watches the submit counter and collapses the box when it moves.
+    //
+    // Seeded with the current value so the first composition is a no-op: the effect
+    // fires once on entry with no previous value to compare against, and without
+    // this it would collapse the box that `LaunchedEffect(Unit)` below is about to
+    // focus.
+    var seenSubmits by remember { mutableIntStateOf(uiState.submitCount) }
+
+    LaunchedEffect(uiState.submitCount) {
+        if (uiState.submitCount == seenSubmits) return@LaunchedEffect
+        seenSubmits = uiState.submitCount
+        // A search actually ran, so the box has served its purpose: collapse to the
+        // round button, drop the caret and put the keyboard away. A rejected query
+        // never reaches here -- the view model does not bump the counter for it --
+        // so the user keeps the field and the keyboard to fix the term in.
+        boxOpen = false
+        focusRequester.freeFocus()
+        keyboard?.hide()
+    }
+
+    // Opening the screen with no results yet is the same act as tapping the search
+    // icon on Home: the user asked to search, so they should land with the caret in
+    // the field and the keyboard up, not on a round button they have to tap again.
+    //
+    // `LaunchedEffect(Unit)` rather than keyed on state: this is a one-shot for the
+    // first composition of the destination. Returning from a gallery re-enters the
+    // composition, but by then `hasSearched` is true and nothing happens.
+    LaunchedEffect(Unit) {
+        if (!uiState.hasSearched) focusRequester.requestFocus()
+    }
 
     // Measured, not assumed -- the same lesson Home's pill taught.
     var headerHeight by remember { mutableStateOf(0.dp) }
@@ -205,15 +278,43 @@ private fun SearchContent(
     // Sorting only means something once there are results to order.
     val showSortRow = uiState.hasSearched && !uiState.hasSyntaxError
 
-    // Once there are results the header stays put.
+    // Writing takes the whole row.
     //
-    // The chrome fraction drives the bottom bar, and driving the header from it too
-    // would mean the query box disappears exactly when someone is reading results
-    // and most likely to want to change the query. Before a search the header is
-    // the only thing on screen, so it is left alone there as well; the value that
-    // reaches the header is therefore a constant 1f and only the grid's reserved
-    // space responds to scrolling.
-    val headerVisibility = if (showSortRow) 1f else chromeFraction
+    // A field sharing a phone width with five chips is too narrow to see a query in,
+    // and while it has unsubmitted text the chips are not what the user is reaching
+    // for. So the field fills the row while it is being written into, and the chips
+    // come back the moment a search runs.
+    //
+    // Two cases count as writing:
+    //  - there is text that has not been submitted yet; and
+    //  - nothing has been searched on this screen at all, which is where the user
+    //    lands after tapping Home's search icon and where an empty field still has
+    //    to be the full width of the row.
+    //
+    // Deliberately *not* `fieldFocused || ...`. Focus is a fragile signal: a
+    // `freeFocus()` that does not take (the field was already detached, or an IME
+    // held it) leaves it stuck true, and then the chips and the page bar stay gone
+    // for good -- which is exactly the bug this replaces. The two conditions above
+    // are facts about the query, and they cannot get stuck.
+    val editing = uiState.isEditing || (boxOpen && !uiState.hasSearched)
+
+    // The header rides with the bottom bar: scrolling down slides it up and out,
+    // scrolling up brings it back, both driven by the one fraction Home uses for
+    // its corner buttons so the two screens behave identically.
+    //
+    // Except while the field is actually being typed into. Typing into a field that
+    // is sliding away under the keyboard is unusable -- but an idle box is exactly
+    // what the user is looking at *past* when they scroll the results, so it has to
+    // get out of the way like everything else.
+    val headerVisibility = if (editing || fieldFocused) 1f else chromeFraction
+
+    // The header slides by its own height plus a little, so nothing is left hanging
+    // below the status bar once it is fully hidden. Same overshoot as Home's
+    // buttons, which is what makes the two read as one movement.
+    val headerSlide = with(density) {
+        (headerHeight + RoundActionDefaults.SlideOvershoot).toPx()
+    }
+    val headerTranslation = -headerSlide * (1f - headerVisibility.coerceIn(0f, 1f))
 
     Box(modifier = modifier.fillMaxSize()) {
         // Content fills the whole screen and starts at y=0. The header's space is
@@ -225,9 +326,10 @@ private fun SearchContent(
             onExampleClick = onExampleClick,
             onRetry = onRetry,
             onGalleryClick = onGalleryClick,
-            // The header is pinned once there are results, so its space is a
-            // constant too. Before a search it is the only thing on screen and
-            // there is nothing to scroll, so the same constant is correct there.
+            // Constant, not scaled by the header's visibility: reserving *less*
+            // space while the header is hidden would shift every card up and then
+            // back down again as it returns, which is the double movement Home's
+            // note about `maxOf` avoids.
             topInset = statusBarInset + headerHeight,
             bottomInset = pagerHeight,
         )
@@ -237,29 +339,83 @@ private fun SearchContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = headerTranslation
+                    alpha = headerVisibility.coerceIn(0f, 1f)
+                }
                 .onSizeChanged { size ->
                     val measured = with(density) { size.height.toDp() }
                     if (measured != headerHeight) headerHeight = measured
                 }
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            SearchField(
-                value = fieldValue,
-                onValueChange = { newValue ->
-                    fieldValue = newValue
-                    onQueryChange(newValue.text)
-                },
-                tokens = uiState.parsed.tokens,
-                onClear = {
-                    fieldValue = TextFieldValue("")
-                    onClear()
-                },
-            )
+            // One row, and only ever one of the two controls in it.
+            //
+            //  - An unsubmitted query is being written: the field takes the whole
+            //    row. Sharing it with the chips is what produced three squeezed
+            //    chips of 27dp each with their labels clipped -- a phone width
+            //    cannot hold five 120dp chips and a text field at once, so one of
+            //    them has to win, and while typing it is the field.
+            //  - Otherwise (results shown): the chips take the row and the round
+            //    button sits at its right edge, exactly as on Home. Changing the
+            //    query then happens through that button's dialog, not inline.
+            //
+            // The sort row is not rendered at all while editing rather than merely
+            // hidden, so it cannot steal width from the field.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (editing) {
+                    SearchField(
+                        value = fieldValue,
+                        onValueChange = { newValue ->
+                            fieldValue = newValue
+                            onQueryChange(newValue.text)
+                        },
+                        tokens = uiState.parsed.tokens,
+                        onClear = {
+                            fieldValue = TextFieldValue("")
+                            onClear()
+                        },
+                        onSearch = onSubmit,
+                        modifier = Modifier.fillMaxWidth(),
+                        // Focus modifiers go into the field itself; see the note on
+                        // `fieldModifier` in SearchField.
+                        fieldModifier = Modifier
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { fieldFocused = it.isFocused },
+                    )
+                } else {
+                    if (showSortRow) {
+                        SortChipRow(
+                            selected = uiState.sort,
+                            onSelect = onSortChange,
+                            // Takes the leftover width and scrolls horizontally, so
+                            // the chips that do not fit are reachable by swiping
+                            // rather than being squeezed into illegibility.
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+
+                    RoundActionButton(
+                        icon = Icons.Filled.Search,
+                        contentDescription = stringResource(R.string.search_cd_expand),
+                        onClick = { showSearchDialog = true },
+                    )
+                }
+            }
 
             // The underline in the field says "something here is wrong"; this says
             // what. Colour alone would not survive greyscale.
+            //
+            // Always shown, because the field is always shown: there is no state in
+            // which the complaint could refer to something off screen.
             uiState.parsed.errors.firstOrNull()?.let { error ->
                 Text(
                     messageFor(error),
@@ -268,13 +424,15 @@ private fun SearchContent(
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
             }
-
-            if (showSortRow) {
-                SortRow(selected = uiState.sort, onSelect = onSortChange)
-            }
         }
 
         // Page bar, anchored to the bottom of the content area.
+        //
+        // Not conditional on `editing`: while the user types, the results below are
+        // the previous search, and those are still what the bar pages through. It
+        // was gated on `editing` once, which made the bar vanish for the whole time
+        // the field had focus -- so a search that left the caret in the field lost
+        // its pager entirely.
         if (uiState.galleries.isNotEmpty() && !uiState.hasSyntaxError) {
             PageBar(
                 currentPage = uiState.currentPage,
@@ -288,6 +446,25 @@ private fun SearchContent(
                 onHeightChanged = { pagerHeight = it },
                 modifier = Modifier.align(Alignment.BottomCenter),
 
+            )
+        }
+
+        // The search dialog, for changing the query once results are on screen.
+        if (showSearchDialog) {
+            com.example.nhentai.ui.component.SearchQueryDialog(
+                initial = uiState.query,
+                onConfirm = { query ->
+                    showSearchDialog = false
+                    // Typing happens inside the dialog, against its own copy -- so the
+                    // header never sees a half-written query and never flips into its
+                    // full-width editing layout behind the dialog. Only the
+                    // confirmed text is handed to the view model, and the field is
+                    // left holding exactly that.
+                    fieldValue = TextFieldValue(query)
+                    onQueryChange(query)
+                    onSubmit()
+                },
+                onDismiss = { showSearchDialog = false },
             )
         }
     }
@@ -313,21 +490,15 @@ private fun Results(
 ) {
     when {
         uiState.isEmptyQuery -> {
-            Column(
+            // The same hint block the dialogs use, so the help reads identically
+            // wherever a query can be typed.
+            SearchHintBlock(
+                onExampleClick = onExampleClick,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = topInset)
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(stringResource(R.string.search_syntax_title), style = MaterialTheme.typography.titleSmall)
-                Text(
-                    stringResource(R.string.search_syntax_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                SearchExampleChips(onExampleClick = onExampleClick)
-            }
+            )
         }
 
         uiState.hasSyntaxError -> {
@@ -418,20 +589,27 @@ private fun CentredMessage(text: String, topInset: Dp) {
 }
 
 /**
- * Sort selector, inside its own pill.
+ * Sort selector, as one chip per option.
  *
- * Plain text with an underline on the selected option rather than chips: a
- * FilterChip brings a filled background of its own, so five of them inside a pill
- * read as pills within a pill and bury the shared surface.
+ * The options used to share a single full-width pill, each one a bare
+ * `TextButton` with an underline under the selected label. Five words inside one
+ * capsule read as a container that happened to have text in it rather than as a
+ * row of choices -- and the capsule itself spanned the whole screen for no reason
+ * beyond "that is how wide the row was".
+ *
+ * Each option now carries its own pill, so the *shape* says "this is one option"
+ * and the selection is a filled surface rather than a typographic hint. The labels
+ * stay abbreviated (`searchLabel()`): five chips still have to fit a phone width
+ * before the row starts scrolling.
  */
 @Composable
-private fun SortRow(
+private fun SortChipRow(
     selected: GallerySortOrder,
     onSelect: (GallerySortOrder) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // The five options, in order. Labels come from `searchLabel()`, which is the
-    // abbreviated form: the pill has five buttons across and "This week" does not
+    // abbreviated form: the row has five chips across and "This week" does not
     // fit where "Week" does.
     val options = listOf(
         GallerySortOrder.DATE,
@@ -441,32 +619,48 @@ private fun SortRow(
         GallerySortOrder.POPULAR,
     )
 
-    FloatingPill(modifier = modifier.fillMaxWidth()) {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(options.size) { index ->
-                val option = options[index]
-                val isSelected = option == selected
+    LazyRow(
+        modifier = modifier,
+        // Vertical padding leaves room for the chips' drop shadows, which a
+        // scroll container would otherwise clip along its own bounds. Horizontal
+        // padding does the same at the two ends of the row.
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {        items(options.size) { index ->
+            val option = options[index]
+            val isSelected = option == selected
+
+            FloatingPill(
+                // The selected chip is *filled*, not merely bolder: at a glance a
+                // row of translucent pills with one slightly heavier label is easy
+                // to misread, and the whole point of a selection control is that
+                // it can be read without comparing five labels.
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                },
+            ) {
                 TextButton(
                     onClick = { onSelect(option) },
-                    colors = ButtonDefaults.textButtonColors(
+                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                         contentColor = if (isSelected) {
-                            MaterialTheme.colorScheme.onSurface
+                            MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    // Tighter than the old shared pill's padding: the chip now
+                    // provides the frame, so the button only needs to inset the
+                    // label from it.
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     Text(
                         option.searchLabel(),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        textDecoration = if (isSelected) TextDecoration.Underline else null,
+                        maxLines = 1,
                     )
                 }
             }

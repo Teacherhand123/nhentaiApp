@@ -46,7 +46,8 @@ fun AccountSettingsSection(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsSection(title = stringResource(R.string.settings_section_account), modifier = modifier) {
+    // No title: the screen's own heading already says "Account".
+    SettingsSection(title = null, modifier = modifier) {
         when (val authState = state.authState) {
             // Still validating a stored token: show a placeholder rather than the
             // signed-out prompt, which would flash and then disappear.

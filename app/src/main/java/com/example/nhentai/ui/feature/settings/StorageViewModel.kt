@@ -70,14 +70,32 @@ class StorageViewModel @Inject constructor(
     val effects: Flow<StorageEffect> = _effects.receiveAsFlow()
 
     init {
-        measure()
+        // Only the cap, not the sizes.
+        //
+        // This view model is constructed by the settings *list* as well as by the
+        // storage section, and the list shows nothing but the cap. Measuring there
+        // would walk the download tree twice and open the progress store every time
+        // the Settings tab is opened -- work nobody asked for, on a screen that
+        // shows none of it. The storage section calls [measure] itself.
+        readLimit()
+    }
+
+    /** Reads the chosen cap and nothing else. One preference read. */
+    fun refreshLimit() = readLimit()
+
+    private fun readLimit() {
+        viewModelScope.launch {
+            val limit = storagePreferences.currentLimit()
+            _uiState.update { it.copy(limit = limit) }
+        }
     }
 
     /**
      * Re-reads every size.
      *
-     * The download total walks the folder tree, so it runs on IO; Coil reports its
-     * cache size from the journal directly, which is a single read.
+     * Called by the storage section, which is the only screen that displays these
+     * numbers. The download total walks the folder tree, so it runs on IO; Coil
+     * reports its cache size from the journal directly, which is a single read.
      */
     fun measure() {
         viewModelScope.launch {
@@ -162,6 +180,15 @@ class StorageViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Removes every downloaded gallery from disk.
+     *
+     * Per gallery rather than by deleting the root folder, because each one also has
+     * a running worker to cancel and a remembered reading position to forget. A
+     * blanket delete would leave both behind: orphaned work that recreates the folder
+     * it was cancelled from, and progress entries pointing at galleries that no
+     * longer exist.
+     */
     fun clearDownloads() {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }

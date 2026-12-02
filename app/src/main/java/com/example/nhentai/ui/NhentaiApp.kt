@@ -48,6 +48,7 @@ import com.example.nhentai.ui.feature.search.SearchRoute
 import com.example.nhentai.ui.feature.settings.SettingsApiKeysRoute
 import com.example.nhentai.ui.feature.settings.SettingsRegisterRoute
 import com.example.nhentai.ui.feature.settings.SettingsRoute
+import com.example.nhentai.ui.feature.settings.SettingsSectionRoute
 import com.example.nhentai.ui.feature.settings.SettingsSessionsRoute
 import com.example.nhentai.ui.feature.settings.SettingsSignInRoute
 import com.example.nhentai.ui.navigation.NavMotion
@@ -55,6 +56,7 @@ import com.example.nhentai.ui.feature.home.HomeRoute
 import com.example.nhentai.ui.feature.reader.ReaderRoute
 import com.example.nhentai.ui.navigation.BottomBar
 import com.example.nhentai.ui.navigation.Destination
+import com.example.nhentai.ui.navigation.SettingsSectionKey
 import com.example.nhentai.ui.navigation.TopLevelDestination
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
@@ -152,11 +154,12 @@ fun NhentaiApp(
                         sharedTransition.begin(galleryId, bounds)
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
                     },
-                    // The pill at the top of Home is an entry point, not an editor:
-                    // tapping it pushes the search screen, where typing and results
-                    // live together.
-                    onSearchClick = {
-                        navController.navigate(Destination.SearchQuery.createRoute(""))
+                    // The button at the top of Home opens a dialog for typing the
+                    // query; the results live on the search screen, which is the
+                    // only place with sort, paging and syntax feedback. Pushed
+                    // rather than switched to a tab so back returns to the feed.
+                    onSearch = { query ->
+                        navController.navigate(Destination.SearchQuery.createRoute(query))
                     },
                     chrome = chrome,
                 )
@@ -219,17 +222,50 @@ fun NhentaiApp(
 
             topLevelDestination(Destination.Settings.route) {
                 SettingsRoute(
+                    // Settings itself shows only the list of sections; each one's
+                    // contents live behind a push.
+                    onSectionClick = { section ->
+                        navController.navigate(
+                            Destination.SettingsSectionDetail.createRoute(section),
+                        )
+                    },
+                    chrome = chrome,
+                )
+            }
+
+            // A section of Settings, pushed from the list above.
+            //
+            // An ordinary horizontal push, matching the account screens: this is a
+            // stack of settings pages, not artwork growing out of a thumbnail, so it
+            // gets the plain treatment rather than the gallery's scale and fade.
+            composable(
+                route = Destination.SettingsSectionDetail.route,
+                arguments = listOf(
+                    navArgument(Destination.SettingsSectionDetail.ARG_SECTION) {
+                        type = NavType.StringType
+                    },
+                ),
+                enterTransition = { accountSubEnter() },
+                exitTransition = { accountSubExit() },
+                popEnterTransition = { accountSubPopEnter() },
+                popExitTransition = { accountSubPopExit() },
+            ) { entry ->
+                // Decoded leniently: an unknown name falls back to the first
+                // section rather than throwing, so a stale route from a restored
+                // back stack cannot take the app down.
+                val raw = entry.arguments?.getString(
+                    Destination.SettingsSectionDetail.ARG_SECTION,
+                )
+                val section = SettingsSectionKey.entries
+                    .firstOrNull { it.name == raw }
+                    ?: SettingsSectionKey.ACCOUNT
+
+                SettingsSectionRoute(
+                    section = section,
                     onSignInClick = { navController.navigate(Destination.SettingsSignIn.route) },
                     onRegisterClick = { navController.navigate(Destination.SettingsRegister.route) },
                     onSessionsClick = { navController.navigate(Destination.SettingsSessions.route) },
                     onApiKeysClick = { navController.navigate(Destination.SettingsApiKeys.route) },
-                    // Switches tab rather than pushing a screen: management already
-                    // exists there, and a second copy would be a second thing to
-                    // keep in step.
-                    onManageDownloads = {
-                        navController.navigateToTopLevel(TopLevelDestination.DOWNLOADS)
-                    },
-                    chrome = chrome,
                 )
             }
 

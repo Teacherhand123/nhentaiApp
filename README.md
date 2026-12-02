@@ -12,15 +12,19 @@ Browsing, filtering and offline reading are complete:
 - **Home feed** — newest-first, paginated, with a filter that narrows by language,
   page count, upload age and sort order. The filter persists between launches.
 - **Search** — the site's own query syntax, parsed and colour-coded locally so a
-  malformed term is pointed at rather than silently returning nothing.
+  malformed term is pointed at rather than silently returning nothing. Typing never
+  spends a request; a query runs when the keyboard's search key is pressed.
 - **Gallery detail** — tags grouped by kind, page thumbnails, related galleries.
 - **Reader** — continuous scroll, pinch-to-zoom, prefetching, remembered position.
 - **Downloads** — per-page, resumable, readable with no network at all.
 - **Favourites, sessions and API keys** on a signed-in account.
-- **Settings** — accent colour, light/dark, storage limit, cache management, and a
-  **UI language switch** between English and Chinese.
+- **Settings** — a list of sections, each on its own screen: accent colour, light/dark,
+  storage limit, cache management, and a **UI language switch** between English and
+  Chinese.
 - **In-app notifications** — a download starting, finishing, failing or being
   cancelled is announced by a banner that drops in from the top of the screen.
+
+Bottom bar order is Home → Favourites → Downloads → Settings.
 
 ---
 
@@ -75,7 +79,7 @@ an unsigned APK.
 ```bash
 ./gradlew assembleDebug          # debug build
 ./gradlew assembleRelease        # signed release build
-./gradlew testDebugUnitTest      # 81 unit tests
+./gradlew testDebugUnitTest      # 89 unit tests
 ```
 
 ---
@@ -215,12 +219,99 @@ doubles as the cover — which is what makes the downloads screen work with the 
 
 ---
 
+## Reading progress
+
+Which page each gallery was left on, in Preferences DataStore — one key per gallery,
+because the only query ever made is "the progress for *this* gallery". Capped at 100
+entries, oldest evicted first.
+
+**Written once, when the reader closes**, not on every scroll. A write per page would
+mean a disk write every few hundred milliseconds for a value only read the next time
+the gallery is opened. `onCleared` runs after `viewModelScope` is cancelled, so the
+write is handed to the store's own process-wide scope — launching it in the view
+model's would drop it.
+
+The rule deciding *what* is worth storing lives in a pure function, `pageToStore`:
+
+| Case | Stored |
+| --- | --- |
+| Gallery of 3 pages or fewer | the last page — opening it counts as finishing it |
+| Longer gallery, left on page 1–3 | nothing; an existing entry is left alone |
+| Longer gallery, page 4 onward | the actual page |
+
+The second row is the point: opening a gallery and backing out is not reading it, and
+recording it would put an entry in the list — and in the storage count — for a gallery
+nobody has started. Falling back to page 1 is not a reason to forget where the reader
+had previously got to, so the old value survives.
+
+A gallery remembered as *finished* reopens at page 1. Its stored page is the last one,
+and honouring that literally would drop the reader at the end of a book it has already
+read with no way back but scrolling.
+
+---
+
+## Search
+
+`/search` allows ten requests a minute anonymously, which an impatient typist would
+exhaust before finishing a word. So typing never sends anything: the field parses on
+every keystroke — highlighting and the inline error have to track what is in the box —
+but a request only happens when the keyboard's search action fires.
+
+That has a consequence worth stating: the text in the field and the results below it
+are allowed to disagree. Everything the screen displays is decided from `activeQuery`
+(the query the visible results belong to), not from `query`, which is why the syntax
+hints do not vanish from under the user's eyes while they are halfway through writing
+their first query.
+
+The submit itself is signalled by a counter in the UI state rather than a boolean. A
+flag would have to be reset, and resetting it from the UI is the kind of two-way write
+that goes wrong the moment two submits land close together. A counter only ever moves
+forward, so "a search happened" arrives as an event.
+
+### Where the query is typed
+
+The header's query control is a round button that opens a dialog, not a permanent text
+field. Collapsed it matches the round buttons on Home; open it offers the full field
+with token colouring and the syntax help. Sharing a phone width between five sort chips
+and a text field gives neither enough room — an earlier version squeezed the chips to
+27dp with their labels clipped.
+
+Everything typed in the dialog stays local to it. Nothing reaches the view model until
+it is confirmed, so the header behind it cannot flip into its full-width editing layout
+halfway through a word.
+
+---
+
+## Settings
+
+The Settings tab lists sections and nothing else. Each row pushes its own screen, which
+keeps the top level short enough to read at a glance; the alternative was one long
+scroll where the thing being looked for was always somewhere off the bottom.
+
+All four sections are one composable switched on a `SettingsSectionKey`, not four
+files: they share the entire frame — heading, scroll behaviour, snackbar — and only the
+body differs.
+
+The list row for storage reads the **cap**, not the current usage. Usage belongs on the
+storage screen, next to the things that would free it. It also means the list costs one
+preference read to display: `StorageViewModel` reads only the limit in `init`, because
+walking the download tree and opening the progress store for numbers the list never
+shows would be work nobody asked for, every time the tab is opened. The storage section
+calls `measure()` itself.
+
+Deleting downloads clears the progress for each gallery it removes — the folder is
+gone, and an entry pointing at it would reopen a gallery the user never read on a page
+they never reached. Clearing progress on its own is a separate action that leaves every
+file in place, so the two are not duplicates of one another.
+
+---
+
 ## Tests
 
-`./gradlew testDebugUnitTest` — 81 tests covering DTO parsing, URL assembly, the
-rate-limit registry, the retry policy and search-query parsing. The interceptor tests
-run against a `MockWebServer` and assert on real behaviour — what was sent, how many
-times, how long it waited — rather than on internal state.
+`./gradlew testDebugUnitTest` — 89 tests covering DTO parsing, URL assembly, the
+rate-limit registry, the retry policy, search-query parsing and the reading-progress
+rule. The interceptor tests run against a `MockWebServer` and assert on real behaviour
+— what was sent, how many times, how long it waited — rather than on internal state.
 
 ---
 

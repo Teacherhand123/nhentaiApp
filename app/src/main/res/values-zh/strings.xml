@@ -23,7 +23,6 @@
     <string name="action_cancel">取消</string>
     <string name="action_clear">清除</string>
     <string name="action_delete">删除</string>
-    <string name="action_delete_all">全部删除</string>
     <string name="action_done">完成</string>
     <string name="action_back">返回</string>
     <string name="action_go">跳转</string>
@@ -83,6 +82,7 @@
     <string name="sort_all_time">全部时间</string>
     <string name="sort_week_short">周</string>
     <string name="sort_month_short">月</string>
+    <string name="sort_all_time_short">全部</string>
 
     <!-- Gallery detail -->
     <string name="detail_cd_finished">已读完</string>
@@ -121,6 +121,10 @@
     <string name="search_placeholder_short">搜索 — artist:name, pages:&gt;10</string>
     <string name="search_placeholder">搜索 — 试试 artist:name 或 pages:&gt;10</string>
     <string name="search_cd_clear">清除搜索</string>
+    <string name="search_cd_expand">展开搜索框</string>
+    <string name="search_dialog_title">搜索</string>
+    <string name="search_dialog_confirm">搜索</string>
+    <string name="search_cd_collapse">收起搜索框</string>
     <string name="search_err_unclosed_quote">缺少闭合引号</string>
     <string name="search_err_empty_phrase">引号内为空</string>
     <string name="search_err_missing_value">冒号后缺少取值</string>
@@ -159,6 +163,10 @@
 
     <!-- Settings: sections -->
     <string name="settings_section_about">关于</string>
+    <string name="settings_summary_account">登录、会话与 API Key</string>
+    <string name="settings_summary_personalization">强调色、主题、语言与阅读器</string>
+    <string name="settings_summary_storage">下载、缓存与阅读进度 · 上限 %1$s</string>
+    <string name="settings_summary_about">版本信息</string>
     <string name="settings_section_storage">存储</string>
     <string name="settings_section_personalization">个性化</string>
     <string name="settings_section_account">账号</string>
@@ -197,14 +205,25 @@
     <string name="storage_empty">空。</string>
     <string name="storage_progress_title">阅读进度</string>
     <string name="storage_progress_empty">没有画廊记录过阅读位置。</string>
-    <string name="storage_delete_all_title">删除所有下载</string>
-    <string name="storage_delete_all_desc">移除所有已保存的画廊，阅读进度也会一并删除。</string>
+    <string name="storage_delete_all_title">删除画廊下载</string>
+    <string name="storage_delete_all_desc">移除本机所有已保存的画廊，阅读进度也会一并删除。</string>
 
     <!-- Confirmation: delete all downloads -->
-    <string name="dialog_delete_all_title">删除所有下载？</string>
-    <string name="dialog_delete_all_body">这将删除 %1$s，释放 %2$s。</string>
-    <string name="dialog_delete_all_body_no_bytes">这将删除 %1$s。</string>
-    <string name="dialog_delete_all_body_warning">离线阅读前需要重新下载，已记录的阅读位置也会被清除。此操作无法撤销。</string>
+    <string name="dialog_delete_downloads_title">删除画廊下载？</string>
+    <string name="dialog_delete_downloads_body">这将删除 %1$s，释放 %2$s。</string>
+    <string name="dialog_delete_downloads_body_no_bytes">这将删除 %1$s。</string>
+    <string name="dialog_delete_downloads_body_warning">这些画廊在离线阅读前需要重新下载，已记录的阅读位置也会被清除。此操作无法撤销。</string>
+
+    <!-- Confirmation: clear image cache -->
+    <string name="dialog_clear_cache_title">清除图片缓存？</string>
+    <string name="dialog_clear_cache_body">这将释放 %1$s 的已缓存封面和页面。</string>
+    <string name="dialog_clear_cache_body_no_bytes">这将清除已缓存的封面和页面。</string>
+    <string name="dialog_clear_cache_body_warning">已下载的画廊不受影响，也不会丢失任何内容。浏览时图片会重新获取，可能消耗网络数据。</string>
+
+    <!-- Confirmation: clear reading progress -->
+    <string name="dialog_clear_progress_title">清除阅读进度？</string>
+    <string name="dialog_clear_progress_body">这将忘掉所有画廊的记录页码。</string>
+    <string name="dialog_clear_progress_body_warning">下载和收藏不受影响 —— 只会忘掉每个画廊读到了哪里，它们都会从第一页重新打开。</string>
 
     <!-- Storage limits -->
     <string name="storage_limit_512mb">512 MB</string>

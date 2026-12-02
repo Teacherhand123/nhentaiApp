@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
@@ -26,6 +28,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -54,6 +58,15 @@ fun SearchField(
     modifier: Modifier = Modifier,
     onClear: () -> Unit,
     /**
+     * Runs the query. Bound to the keyboard's search action, and to the magnifier
+     * inside the pill when not [readOnly].
+     *
+     * The search field is the only way to start a search, and it does not search
+     * as you type -- so it has to offer an explicit submit, or the query would sit
+     * there unexecuted with no visible way to run it.
+     */
+    onSearch: () -> Unit = {},
+    /**
      * Shows the field as an entry point rather than an editor.
      *
      * The field on Home is a button in disguise: tapping it opens the search
@@ -62,6 +75,16 @@ fun SearchField(
      */
     readOnly: Boolean = false,
     onReadOnlyClick: () -> Unit = {},
+    /**
+     * Modifiers that must land on the *text field itself*, not on the pill.
+     *
+     * [focusRequester] and `onFocusChanged` only work on the node that can take
+     * focus, which is the `BasicTextField` -- not the `Surface` wrapped around it.
+     * Applying them to [modifier] instead silently did nothing: the request was sent
+     * to a node that cannot receive focus, so the keyboard never came up and the
+     * screen never learned it had the caret.
+     */
+    fieldModifier: Modifier = Modifier,
 ) {
     val colours = searchTokenColours()
 
@@ -91,8 +114,7 @@ fun SearchField(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (readOnly) {
-                // Plain text, not a text field.
+            if (readOnly) {                // Plain text, not a text field.
                 //
                 // A disabled `BasicTextField` still takes focus on some OEMs and
                 // can raise the keyboard over a screen that has no results area.
@@ -119,10 +141,28 @@ fun SearchField(
                         // Vertical padding only, and modest: it sets the pill's
                         // height, so it is the one number that decides how round
                         // the capsule looks.
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        // Focus modifiers go here, on the node that can actually
+                        // hold the caret.
+                        .then(fieldModifier),
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Search,
+                        keyboardType = KeyboardType.Text,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            onSearch()
+                            // Dismissing the keyboard and dropping focus happen in
+                            // the caller, keyed on the search having *actually run*.
+                            // Doing it here would close the keyboard even when the
+                            // query was rejected for being malformed -- leaving the
+                            // user looking at results that were not refreshed, with
+                            // no keyboard to fix the term in.
+                        },
                     ),
                     decorationBox = { inner ->
                         if (value.text.isEmpty()) {
@@ -139,6 +179,13 @@ fun SearchField(
                 )
             }
 
+            // One trailing affordance, never two.
+            //
+            // The clear button used to sit here while the collapsed-state close
+            // button sat just outside the pill, so a non-empty query showed two
+            // identical X marks side by side and there was no way to tell which
+            // did what. There is no collapsed state any more, and the close button
+            // is gone with it -- this is the only X in the row.
             if (!readOnly && value.text.isNotEmpty()) {
                 IconButton(onClick = onClear) {
                     Icon(
@@ -276,6 +323,35 @@ fun SearchExampleChips(
                 }
             }
         }
+    }
+}
+
+/**
+ * The syntax help: a heading, a one-line explanation and the example chips.
+ *
+ * One definition for all three places a query can be typed -- the search screen
+ * itself, its dialog, and the dialog Home opens -- so the help cannot say three
+ * different things in three different places.
+ */
+@Composable
+fun SearchHintBlock(
+    onExampleClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.search_syntax_title),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            stringResource(R.string.search_syntax_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SearchExampleChips(onExampleClick = onExampleClick)
     }
 }
 

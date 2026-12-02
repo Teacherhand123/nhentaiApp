@@ -138,7 +138,7 @@ fun GallerySortOrder.feedLabel(): String = stringResource(
     },
 )
 
-/** The same five options, abbreviated for the search screen's pill. */
+/** The same five options, abbreviated for the search screen's chip row. */
 @Composable
 fun GallerySortOrder.searchLabel(): String = stringResource(
     when (this) {
@@ -146,7 +146,11 @@ fun GallerySortOrder.searchLabel(): String = stringResource(
         GallerySortOrder.POPULAR_TODAY -> R.string.sort_today
         GallerySortOrder.POPULAR_WEEK -> R.string.sort_week_short
         GallerySortOrder.POPULAR_MONTH -> R.string.sort_month_short
-        GallerySortOrder.POPULAR -> R.string.sort_all_time
+        // "All time" does not fit beside four other chips plus the search
+        // button on a phone width; "All" says the same thing in the one place
+        // where there is no room to say it, and the full phrase is still used in
+        // the feed filter sheet where there is.
+        GallerySortOrder.POPULAR -> R.string.sort_all_time_short
     },
 )
 

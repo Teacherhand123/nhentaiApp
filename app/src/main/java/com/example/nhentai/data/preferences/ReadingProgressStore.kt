@@ -108,12 +108,28 @@ class ReadingProgressStore @Inject constructor(
      * Called once when the reader closes, not on every scroll: a write per page
      * would mean a disk write every few hundred milliseconds while scrolling, for
      * a value only ever read when the gallery is opened again.
+     *
+     * Two cases are filtered out here rather than at the call site, so every writer
+     * gets the same treatment:
+     *
+     *  - **A short gallery counts as finished on opening it.** With [SHORT_GALLERY_PAGES]
+     *    pages or fewer there is nothing to come back to -- the whole thing fits on
+     *    one screen or two -- so it is stored as read to the end. Anything else would
+     *    leave it marked "1 of 3" forever, which is less useful than knowing it is done.
+     *  - **A few pages into a longer gallery is not progress.** Opening a gallery and
+     *    backing out a moment later says nothing about having read it, and recording
+     *    it would put an entry in the list -- and in the storage count -- for a
+     *    gallery the user never actually read. The existing entry, if any, is left
+     *    alone: falling back to the start of a gallery is not a reason to forget
+     *    where the reader had previously got to.
      */
     suspend fun record(galleryId: Long, page: Int, pageCount: Int) {
         if (page <= 0 || pageCount <= 0) return
 
+        val stored = pageToStore(page, pageCount) ?: return
+
         dataStore.edit { prefs ->
-            prefs[prefKey(galleryId)] = encode(page, pageCount, System.currentTimeMillis())
+            prefs[prefKey(galleryId)] = encode(stored, pageCount, System.currentTimeMillis())
             evictOldest(prefs)
         }
     }
@@ -216,6 +232,41 @@ class ReadingProgressStore @Inject constructor(
          */
         const val MAX_TRACKED_GALLERIES = 100
     }
+}
+
+/**
+ * A gallery this short counts as finished the moment it is opened.
+ *
+ * Three pages fit on a screen or two -- there is no position to come back to --
+ * so the useful thing to remember is "done", not "page 2 of 3".
+ */
+const val SHORT_GALLERY_PAGES = 3
+
+/**
+ * Pages at or before this are ignored in a longer gallery.
+ *
+ * Opening a gallery and backing straight out is not reading it. Recording those
+ * would fill the progress list, and the storage count in Settings, with galleries
+ * nobody has actually started.
+ */
+const val EARLY_PAGE_THRESHOLD = 3
+
+/**
+ * The page number to store, or null when this position is not worth remembering.
+ *
+ * Pure and separate from [ReadingProgressStore.record] so the rule can be tested
+ * without an Android context or a DataStore on disk. The store decides *when* to
+ * write; this decides *whether* and *what*.
+ *
+ * @param page 1-based page the reader was left on.
+ * @param pageCount total pages in the gallery.
+ */
+fun pageToStore(page: Int, pageCount: Int): Int? = when {
+    // Short enough to have read by opening it.
+    pageCount <= SHORT_GALLERY_PAGES -> pageCount
+    // A few pages into something longer is not a reading position.
+    page <= EARLY_PAGE_THRESHOLD -> null
+    else -> page
 }
 
 /** Null when [this] does not start with [prefix]; otherwise the remainder. */

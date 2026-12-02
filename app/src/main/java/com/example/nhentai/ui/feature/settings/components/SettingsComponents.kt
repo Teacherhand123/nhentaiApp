@@ -25,20 +25,27 @@ import androidx.compose.ui.unit.dp
  * Settings is a long scroll of unrelated things, so each group gets a heading and
  * a surface of its own. Without the surface, rows from neighbouring groups read as
  * one list and the headings stop doing anything.
+ *
+ * A null [title] omits the heading and keeps the surface. That is for a screen whose
+ * section name is already the screen's own heading -- repeating it directly below
+ * itself reads as a hierarchy that does not exist, which is exactly what a pushed
+ * section screen looked like when every body carried its own title.
  */
 @Composable
 fun SettingsSection(
-    title: String,
+    title: String?,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        if (title != null) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
 
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),

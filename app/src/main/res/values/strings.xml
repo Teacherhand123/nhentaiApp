@@ -23,7 +23,6 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_clear">Clear</string>
     <string name="action_delete">Delete</string>
-    <string name="action_delete_all">Delete all</string>
     <string name="action_done">Done</string>
     <string name="action_back">Back</string>
     <string name="action_go">Go</string>
@@ -83,6 +82,7 @@
     <string name="sort_all_time">All time</string>
     <string name="sort_week_short">Week</string>
     <string name="sort_month_short">Month</string>
+    <string name="sort_all_time_short">All</string>
 
     <!-- Gallery detail -->
     <string name="detail_cd_finished">Finished reading</string>
@@ -121,6 +121,10 @@
     <string name="search_placeholder_short">Search — artist:name, pages:>10</string>
     <string name="search_placeholder">Search — try artist:name or pages:>10</string>
     <string name="search_cd_clear">Clear search</string>
+    <string name="search_cd_expand">Open search field</string>
+    <string name="search_dialog_title">Search</string>
+    <string name="search_dialog_confirm">Search</string>
+    <string name="search_cd_collapse">Collapse search field</string>
     <string name="search_err_unclosed_quote">Missing closing quote</string>
     <string name="search_err_empty_phrase">Empty phrase</string>
     <string name="search_err_missing_value">Missing value after the colon</string>
@@ -159,6 +163,10 @@
 
     <!-- Settings: sections -->
     <string name="settings_section_about">About</string>
+    <string name="settings_summary_account">Sign in, sessions and API keys</string>
+    <string name="settings_summary_personalization">Accent colour, theme, language and reader</string>
+    <string name="settings_summary_storage">Downloads, cache and reading progress · limit %1$s</string>
+    <string name="settings_summary_about">Version information</string>
     <string name="settings_section_storage">Storage</string>
     <string name="settings_section_personalization">Personalization</string>
     <string name="settings_section_account">Account</string>
@@ -197,14 +205,25 @@
     <string name="storage_empty">Empty.</string>
     <string name="storage_progress_title">Reading progress</string>
     <string name="storage_progress_empty">No gallery has a remembered page.</string>
-    <string name="storage_delete_all_title">Delete all downloads</string>
-    <string name="storage_delete_all_desc">Removes every saved gallery. Reading progress goes with them.</string>
+    <string name="storage_delete_all_title">Delete gallery downloads</string>
+    <string name="storage_delete_all_desc">Removes every saved gallery from this device. Reading progress goes with them.</string>
 
     <!-- Confirmation: delete all downloads -->
-    <string name="dialog_delete_all_title">Delete all downloads?</string>
-    <string name="dialog_delete_all_body">This removes %1$s, freeing %2$s.</string>
-    <string name="dialog_delete_all_body_no_bytes">This removes %1$s.</string>
-    <string name="dialog_delete_all_body_warning">They will have to be downloaded again to read offline, and any remembered reading positions are cleared too. This cannot be undone.</string>
+    <string name="dialog_delete_downloads_title">Delete gallery downloads?</string>
+    <string name="dialog_delete_downloads_body">This removes %1$s, freeing %2$s.</string>
+    <string name="dialog_delete_downloads_body_no_bytes">This removes %1$s.</string>
+    <string name="dialog_delete_downloads_body_warning">The galleries will have to be downloaded again to read offline, and any remembered reading positions are cleared too. This cannot be undone.</string>
+
+    <!-- Confirmation: clear image cache -->
+    <string name="dialog_clear_cache_title">Clear image cache?</string>
+    <string name="dialog_clear_cache_body">This frees %1$s of cached covers and pages.</string>
+    <string name="dialog_clear_cache_body_no_bytes">This frees the cached covers and pages.</string>
+    <string name="dialog_clear_cache_body_warning">Nothing you downloaded is touched, and nothing is lost. The images will be fetched again as you browse, which may use network data.</string>
+
+    <!-- Confirmation: clear reading progress -->
+    <string name="dialog_clear_progress_title">Clear reading progress?</string>
+    <string name="dialog_clear_progress_body">This forgets the remembered page for every gallery.</string>
+    <string name="dialog_clear_progress_body_warning">Your downloads and bookmarks are untouched — only where you had got to in each gallery is forgotten, so every one of them will open at its first page again.</string>
 
     <!-- Storage limits -->
     <string name="storage_limit_512mb">512 MB</string>

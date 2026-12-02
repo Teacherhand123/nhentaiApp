@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Storage
@@ -47,27 +48,35 @@ fun StorageSettingsSection(
     onClearImageCache: () -> Unit,
     onClearReadingProgress: () -> Unit,
     onClearDownloads: () -> Unit,
-    onManageDownloads: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Deleting every download is the most destructive thing this screen can do, and
-    // it is one tap away from a row that sits next to harmless ones. The
-    // confirmation names the count and the size so the decision is informed.
-    var confirmingDeleteAll by remember { mutableStateOf(false) }
+    // Which clear the user has asked for, if any.
+    //
+    // One state for all three rather than a boolean each: they are mutually
+    // exclusive -- two confirmations cannot be up at once -- and three flags would
+    // allow exactly that. It also means all three go through the same dialog, so
+    // they ask for confirmation in the same shape, which is the point of having a
+    // confirmation at all.
+    var confirming by remember { mutableStateOf<StorageClear?>(null) }
 
-    if (confirmingDeleteAll) {
-        DeleteAllDownloadsDialog(
-            galleryCount = state.downloadCount,
-            bytes = state.downloadsBytes,
+    confirming?.let { clear ->
+        ConfirmClearDialog(
+            clear = clear,
+            state = state,
             onConfirm = {
-                onClearDownloads()
-                confirmingDeleteAll = false
+                when (clear) {
+                    StorageClear.Downloads -> onClearDownloads()
+                    StorageClear.ImageCache -> onClearImageCache()
+                    StorageClear.ReadingProgress -> onClearReadingProgress()
+                }
+                confirming = null
             },
-            onDismiss = { confirmingDeleteAll = false },
+            onDismiss = { confirming = null },
         )
     }
 
-    SettingsSection(title = stringResource(R.string.settings_section_storage), modifier = modifier) {
+    // No title: the screen's own heading already says "Storage".
+    SettingsSection(title = null, modifier = modifier) {
         // The cap comes first: it is the setting, and everything below is what the
         // setting is about.
         SettingsRow(
@@ -119,6 +128,13 @@ fun StorageSettingsSection(
 
         SettingsDivider()
 
+        // Not tappable.
+        //
+        // It used to switch to the Downloads tab, which is somewhere the user can
+        // already reach from the bottom bar -- so the row was a second door to a
+        // room with its own door, and tapping it dropped them out of Settings with
+        // no obvious way back. Here it only reports what is on disk; deleting it is
+        // the row at the bottom of this section.
         SettingsRow(
             title = stringResource(R.string.storage_downloads_title),
             description = if (state.hasDownloads) {
@@ -131,8 +147,7 @@ fun StorageSettingsSection(
             } else {
                 stringResource(R.string.storage_downloads_empty)
             },
-            enabled = state.hasDownloads && !state.isBusy,
-            onClick = onManageDownloads,
+            icon = Icons.Outlined.Download,
         )
 
         SettingsDivider()
@@ -149,7 +164,10 @@ fun StorageSettingsSection(
             },
             icon = Icons.Outlined.Image,
             enabled = !state.isBusy,
-            onClick = onClearImageCache,
+            // Confirmed like the other two clears. Freeing a cache is cheap to
+            // undo -- the images come back as you browse -- but "cheap to undo" is
+            // not the same as "fine to do by accident", and it costs mobile data.
+            onClick = { confirming = StorageClear.ImageCache },
             trailing = {
                 // Wording says what happens, not what the button is called: the
                 // list is already full of nouns.
@@ -176,7 +194,7 @@ fun StorageSettingsSection(
             },
             icon = Icons.Outlined.HistoryToggleOff,
             enabled = !state.isBusy,
-            onClick = onClearReadingProgress,
+            onClick = { confirming = StorageClear.ReadingProgress },
             trailing = {
                 Text(
                     text = stringResource(R.string.action_clear),
@@ -193,53 +211,91 @@ fun StorageSettingsSection(
             description = stringResource(R.string.storage_delete_all_desc),
             icon = Icons.Outlined.DeleteSweep,
             enabled = state.hasDownloads && !state.isBusy,
-            onClick = { confirmingDeleteAll = true },
+            onClick = { confirming = StorageClear.Downloads },
         )
     }
 }
 
+/** The three destructive clears the storage section offers. */
+private enum class StorageClear {
+    Downloads,
+    ImageCache,
+    ReadingProgress,
+}
+
 /**
- * Confirms before every download is removed.
+ * Confirms a destructive clear.
  *
- * There is no undo: the pages have to be fetched again, gallery by gallery. The
- * count and the size are stated so the tap is made against a number rather than a
- * vague "everything".
+ * One dialog for all three so they ask in the same shape. Each names what is about
+ * to go -- a count and a size, not a vague "everything" -- and then says what the
+ * consequence is, because the three consequences are genuinely different: deleting
+ * downloads costs a re-download, clearing the cache costs some mobile data, and
+ * clearing progress costs the page you were on.
  */
 @Composable
-private fun DeleteAllDownloadsDialog(
-    galleryCount: Int,
-    bytes: Long,
+private fun ConfirmClearDialog(
+    clear: StorageClear,
+    state: StorageUiState,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val countLabel = pluralStringResource(
-        R.plurals.dialog_delete_all_count,
-        galleryCount,
-        galleryCount,
-    )
+    val title = when (clear) {
+        StorageClear.Downloads -> R.string.dialog_delete_downloads_title
+        StorageClear.ImageCache -> R.string.dialog_clear_cache_title
+        StorageClear.ReadingProgress -> R.string.dialog_clear_progress_title
+    }
+
+    val body = when (clear) {
+        StorageClear.Downloads -> {
+            val countLabel = pluralStringResource(
+                R.plurals.dialog_delete_all_count,
+                state.downloadCount,
+                state.downloadCount,
+            )
+            // Two forms rather than an optional trailing clause: the size is only
+            // known once the folders have been walked, and "and freeing 0 B" is not
+            // something to say out loud.
+            if (state.downloadsBytes > 0) {
+                stringResource(
+                    R.string.dialog_delete_downloads_body,
+                    countLabel,
+                    formatBytes(state.downloadsBytes),
+                )
+            } else {
+                stringResource(R.string.dialog_delete_downloads_body_no_bytes, countLabel)
+            }
+        }
+
+        StorageClear.ImageCache -> {
+            if (state.imageCacheBytes > 0) {
+                stringResource(
+                    R.string.dialog_clear_cache_body,
+                    formatBytes(state.imageCacheBytes),
+                )
+            } else {
+                stringResource(R.string.dialog_clear_cache_body_no_bytes)
+            }
+        }
+
+        StorageClear.ReadingProgress -> {
+            stringResource(R.string.dialog_clear_progress_body)
+        }
+    }
+
+    val warning = when (clear) {
+        StorageClear.Downloads -> R.string.dialog_delete_downloads_body_warning
+        StorageClear.ImageCache -> R.string.dialog_clear_cache_body_warning
+        StorageClear.ReadingProgress -> R.string.dialog_clear_progress_body_warning
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_delete_all_title)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(body, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    // Two forms rather than an optional trailing clause: the size
-                    // is only known once the folders have been walked, and "and
-                    // freeing 0 B" is not something to say out loud.
-                    text = if (bytes > 0) {
-                        stringResource(
-                            R.string.dialog_delete_all_body,
-                            countLabel,
-                            formatBytes(bytes),
-                        )
-                    } else {
-                        stringResource(R.string.dialog_delete_all_body_no_bytes, countLabel)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    stringResource(R.string.dialog_delete_all_body_warning),
+                    stringResource(warning),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -248,7 +304,7 @@ private fun DeleteAllDownloadsDialog(
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(
-                    text = stringResource(R.string.action_delete_all),
+                    text = stringResource(R.string.action_clear),
                     color = MaterialTheme.colorScheme.error,
                 )
             }

@@ -9,7 +9,6 @@ import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.domain.search.SearchQueryParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,10 +19,10 @@ import javax.inject.Inject
 /**
  * Drives the search screen.
  *
- * Typing must not become one request per keystroke: `/search` allows ten a minute
- * anonymously, so an impatient typist would exhaust the budget before finishing a
- * word. Input is therefore turned into a request only after [DEBOUNCE_MILLIS] of
- * quiet, and only when it differs from what produced the current results.
+ * Typing never becomes a request. `/search` allows ten a minute anonymously, so an
+ * automatic search per pause would exhaust the budget before a query was finished,
+ * and results would land for half-typed words. A search is therefore run only by
+ * [submit], from the keyboard's search action.
  *
  * Results are paged explicitly rather than through Paging 3. The endpoint is
  * offset-paged, so an endless list would shift the window between requests and
@@ -54,27 +53,29 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    /** The debounce timer for the current edit; cancelled on every keystroke. */
-    private var debounceJob: Job? = null
-
     /** The in-flight page load, cancelled when the query changes under it. */
     private var loadJob: Job? = null
 
     /**
      * Called on every keystroke.
      *
-     * Parsing happens immediately -- highlighting must track typing -- but the
-     * request waits for the debounce.
+     * Parsing happens immediately -- highlighting and the error message must track
+     * typing -- but nothing is requested. A search is only run by [submit], which
+     * the field calls from the keyboard's search action.
+     *
+     * This used to debounce into an automatic search. That spent a request on every
+     * pause in typing, which the anonymous `/search` budget (ten a minute) cannot
+     * afford, and it meant the user could not finish a multi-word query -- results
+     * for `big` would land, then for `big breasts`, each one replacing the last. A
+     * search is a thing the user asks for, so it now takes an explicit ask.
      */
     fun onQueryChange(raw: String) {
         val parsed = SearchQueryParser.parse(raw)
         _uiState.update { it.copy(query = raw, parsed = parsed) }
 
-        debounceJob?.cancel()
-
+        // Clearing the field is a deliberate act; drop straight back to the syntax
+        // hints rather than leaving stale results behind.
         if (raw.isBlank()) {
-            // Clearing the field is a deliberate act; drop straight back to the
-            // syntax hints rather than leaving stale results behind.
             loadJob?.cancel()
             _uiState.update {
                 it.copy(
@@ -92,23 +93,39 @@ class SearchViewModel @Inject constructor(
         }
 
         // A malformed query is not sent: it would return nothing and the user
-        // would read that as "no matches" rather than "the term is wrong".
+        // would read that as "no matches" rather than "the term is wrong". Its
+        // previous results are also dropped, since they no longer describe what is
+        // in the field.
         if (!parsed.isValid) {
             loadJob?.cancel()
             _uiState.update { it.copy(isLoading = false, isPageLoading = false) }
-            return
         }
+    }
 
-        debounceJob = viewModelScope.launch {
-            delay(DEBOUNCE_MILLIS)
-            // Retyping the same query must not spend another request.
-            if (raw.trim() == _uiState.value.activeQuery &&
-                _uiState.value.galleries.isNotEmpty()
-            ) {
-                return@launch
-            }
-            load(page = 1, query = raw.trim(), sort = _uiState.value.sort)
-        }
+    /**
+     * Runs the query currently in the field.
+     *
+     * Safe to call repeatedly from the keyboard's search action: an unchanged query
+     * that already has results is ignored rather than re-requested, and a malformed
+     * one is never sent.
+     */
+    fun submit() {
+        val state = _uiState.value
+        val query = state.query.trim()
+        if (query.isBlank()) return
+        if (!state.parsed.isValid) return
+
+        // Retyping the same query must not spend another request. A failed search
+        // is retried though -- the user pressed search again because it did not
+        // work, so "already searched for" is not a reason to do nothing.
+        if (query == state.activeQuery && state.galleries.isNotEmpty()) return
+
+        load(page = 1, query = query, sort = state.sort)
+
+        // Bumped even when the load above short-circuits into an error, so the
+        // screen collapses the field on every submit rather than only on the ones
+        // that produced results.
+        _uiState.update { it.copy(submitCount = it.submitCount + 1) }
     }
 
     fun onSortChange(sort: GallerySortOrder) {
@@ -148,7 +165,6 @@ class SearchViewModel @Inject constructor(
         if (state.activeQuery.isBlank()) return
         load(page = state.currentPage, query = state.activeQuery, sort = state.sort)
     }
-
     /** Applies one of the syntax hints, appending to whatever is already there. */
     fun applyExample(example: String) {
         val current = _uiState.value.query
@@ -215,13 +231,7 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    private companion object {
-        /**
-         * Long enough that a fast typist is not re-queried mid-word, short enough
-         * that results feel like they follow the input.
-         */
-        const val DEBOUNCE_MILLIS = 400L
-    }
+    private companion object
 }
 
 /**

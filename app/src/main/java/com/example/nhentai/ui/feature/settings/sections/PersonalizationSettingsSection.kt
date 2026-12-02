@@ -50,7 +50,8 @@ fun PersonalizationSettingsSection(
     onPrefetchPageCountChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsSection(title = stringResource(R.string.settings_section_personalization), modifier = modifier) {
+    // No title: the screen's own heading already says "Personalization".
+    SettingsSection(title = null, modifier = modifier) {
         // Language first: it is the one setting that changes how every *other*
         // row on this screen reads, so it belongs at the top rather than buried
         // under the colours.

@@ -4,7 +4,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
@@ -83,6 +87,24 @@ sealed interface Destination {
     }
 
     /**
+     * The screens reached by tapping a section of Settings.
+     *
+     * Settings itself lists sections only; each one's contents live behind a push,
+     * so the top level stays short enough to read at a glance instead of being one
+     * long scroll of unrelated controls. The section is a route argument rather than
+     * four separate destinations because they share the entire screen -- only the
+     * body differs -- and four near-identical composables would be four places to
+     * fix the next layout bug.
+     */
+    data object SettingsSectionDetail : Destination {
+        const val ARG_SECTION = "section"
+        override val route: String = "settings/section/{$ARG_SECTION}"
+
+        fun createRoute(section: SettingsSectionKey): String =
+            "settings/section/${section.name}"
+    }
+
+    /**
      * Account sub-screens of Settings.
      *
      * Real navigation destinations rather than a `when` inside the Settings
@@ -143,22 +165,56 @@ sealed interface Destination {
     }
 }
 
-/** Destinations rendered as items of the bottom navigation bar. */
+/**
+ * The sections of Settings, each with its own pushed screen.
+ *
+ * Named rather than addressed by index so a route survives reordering, and so the
+ * `when` that builds the body is exhaustive: adding a section here fails to compile
+ * until a screen exists for it, which is the only reliable way to keep the list and
+ * the bodies in step.
+ */
+enum class SettingsSectionKey(
+    val labelResId: Int,
+    val icon: ImageVector,
+) {
+    ACCOUNT(
+        com.example.nhentai.R.string.settings_section_account,
+        Icons.Outlined.Person,
+    ),
+    PERSONALIZATION(
+        com.example.nhentai.R.string.settings_section_personalization,
+        Icons.Outlined.Palette,
+    ),
+    STORAGE(
+        com.example.nhentai.R.string.settings_section_storage,
+        Icons.Outlined.Storage,
+    ),
+    ABOUT(
+        com.example.nhentai.R.string.settings_section_about,
+        Icons.Outlined.Info,
+    ),
+}
+
+/**
+ * Destinations rendered as items of the bottom navigation bar.
+ *
+ * Declaration order is the on-screen order -- `BottomBar` iterates `entries`.
+ */
 enum class TopLevelDestination(
     val destination: Destination,
     val labelResId: Int,
     val icon: ImageVector,
 ) {
     HOME(Destination.Home, com.example.nhentai.R.string.nav_home, Icons.Outlined.Home),
-    DOWNLOADS(
-        Destination.Downloads,
-        com.example.nhentai.R.string.nav_downloads,
-        Icons.Outlined.Download,
-    ),
     FAVORITES(
         Destination.Favorites,
         com.example.nhentai.R.string.nav_favorites,
         Icons.Outlined.FavoriteBorder,
+    ),
+    DOWNLOADS(
+        Destination.Downloads,
+        com.example.nhentai.R.string.nav_downloads,
+        Icons.Outlined.Download,
     ),
     SETTINGS(
         Destination.Settings,
