@@ -9,7 +9,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import com.example.nhentai.data.download.DownloadEvent
 import com.example.nhentai.data.download.DownloadEvents
 import com.example.nhentai.data.download.MangaDownloadWorker
 import com.example.nhentai.data.download.ServerReachability
@@ -80,7 +79,7 @@ class DownloadRepositoryImpl @Inject constructor(
     private val reachability: ServerReachability,
     private val readingProgress: ReadingProgressStore,
     private val storageQuota: StorageQuota,
-    /** Announced to the UI; the worker reports completion and failure itself. */
+    /** Wakes the progress poller; the worker reports its own end. */
     private val events: DownloadEvents,
 ) : DownloadRepository {
 
@@ -242,7 +241,7 @@ class DownloadRepositoryImpl @Inject constructor(
      * # When it looks
      *
      * Only when something could have changed the answer, and it is told so by
-     * [DownloadEvents.lifecycle]: a download started, finished, failed or was
+     * `DownloadEvents.lifecycle`: a download started, finished, failed or was
      * cancelled. WorkManager cannot push any of that here -- it has no callback
      * for "this work item changed state" -- so the signal has to come from
      * whoever queues and finishes the work, which is this class and the worker.
@@ -421,11 +420,10 @@ class DownloadRepositoryImpl @Inject constructor(
                 )
                 .enqueue()
 
-            // Announced here rather than from the worker: this is the moment the
-            // app accepted the request, and the worker may not start for minutes
-            // if the network constraint is unmet. The user needs to know their tap
-            // did something now, not when a job happens to be scheduled.
-            events.emit(DownloadEvent.Started(galleryId))
+            // Signals here rather than from the worker: this is the moment the
+            // card should appear, and the worker may not start for minutes if the
+            // network constraint is unmet.
+            events.emit()
         }.onFailure { Log.w(TAG, "could not queue $galleryId", it) }
     }
 
@@ -459,10 +457,7 @@ class DownloadRepositoryImpl @Inject constructor(
             // user asked for.
             paths.deleteGallery(galleryId)
             notifyDiskChanged()
-            // Only reported once the pages are actually gone: the user pressed a
-            // cross, and "cancelled" should mean the space was freed, not that a
-            // signal was queued.
-            events.emit(DownloadEvent.Cancelled(galleryId))
+            events.emit()
         }
     }
 

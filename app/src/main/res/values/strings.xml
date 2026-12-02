@@ -158,6 +158,23 @@
     <string name="settings_section_account">Account</string>
     <string name="settings_version">Version %1$s</string>
 
+    <!-- Settings: update check -->
+    <string name="settings_update_check">Check for updates</string>
+    <string name="settings_update_desc">Ask GitHub for the latest release</string>
+    <string name="settings_update_checking">Checking…</string>
+    <string name="settings_update_uptodate">You are on the latest version</string>
+    <string name="settings_update_available">Version %1$s available</string>
+    <string name="settings_update_available_desc">Tap to check again, or open the prompt to install</string>
+    <string name="settings_update_downloading">Downloading %1$s…</string>
+    <string name="settings_update_installer_opened">Installer opened</string>
+    <string name="settings_update_installer_desc">Follow the system prompt to finish</string>
+    <string name="settings_update_need_permission">Allow installs from this app</string>
+    <string name="settings_update_need_permission_desc">Tap to open the setting, then try again</string>
+    <string name="settings_update_failed">Update check failed</string>
+    <string name="settings_update_dialog_title">Update to %1$s?</string>
+    <string name="settings_update_dialog_body">The download starts only if you continue. The installer opens when it finishes.</string>
+    <string name="settings_update_dialog_accept">Download</string>
+
     <!-- Settings: personalization -->
     <string name="settings_accent_title">Accent colour</string>
     <string name="settings_accent_desc">Everything else is derived from it, so the app stays readable.</string>
@@ -322,11 +339,7 @@
 
     <!-- Session and download events -->
     <string name="session_expired_message">Your session expired. Sign in again from Settings.</string>
-    <string name="download_queued">Download queued</string>
-    <string name="download_complete">Download complete</string>
-    <string name="download_failed_unreachable">Download stopped — server unreachable</string>
-    <string name="download_failed">Download failed after all retries</string>
-    <string name="download_cancelled">Download cancelled</string>
+
 
     <!--
       Upload age. Only rungs whose amount the server actually honours; see the

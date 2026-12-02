@@ -7,6 +7,7 @@ import com.example.nhentai.domain.model.DownloadedGallery
 import com.example.nhentai.domain.repository.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -104,7 +105,13 @@ data class DownloadsUiState(
      * computed here rather than left for that screen to re-walk the tree.
      */
     val totalBytes: Long = 0,
-    /** True while a manual refresh is reading the folders. */
+    /**
+     * True while a pull-to-refresh is in flight.
+     *
+     * Since the saved list no longer expires, this gesture is the only thing that
+     * re-reads the folders on demand -- so the indicator is the user's only
+     * confirmation that the pull did anything at all.
+     */
     val isRefreshing: Boolean = false,
 ) {
     val totalPages: Int
@@ -147,21 +154,43 @@ class DownloadsViewModel @Inject constructor(
     /**
      * Galleries on disk.
      *
-     * Subscribed separately from the progress feed, with a much longer grace
-     * period, because the two have wildly different restart costs. Resubscribing
-     * to this one re-walks every gallery folder; resubscribing to the progress
-     * feed only restarts a poll of WorkManager's own queue.
+     * Subscribed separately from the progress feed, with no expiry at all, because
+     * the two have wildly different restart costs. Resubscribing to this one
+     * re-walks every gallery folder -- listing every directory, counting every
+     * page file and parsing every `.meta.json`; resubscribing to the progress feed
+     * only restarts a poll of WorkManager's own queue.
      *
-     * Sharing one timeout meant a five-second trip to another tab threw away a
-     * fully-scanned list and paid for it again on return, for no reason: nothing
-     * on disk could have changed in between, and if it had, the change signal
-     * would have fired anyway.
+     * # Why nothing expires it any more
+     *
+     * This used to keep a 30-second grace period, chosen so a short trip to
+     * another tab did not throw the list away. That was a compromise, not a fix:
+     * the scan it was protecting against still happened every time the user came
+     * back after longer than that, which on this screen is the common case -- you
+     * leave Downloads, read a gallery, come back minutes later.
+     *
+     * So the list is read once and then held. Nothing rescans it on return, on a
+     * timer, or because the tab was re-selected.
+     *
+     * # What keeps it current instead
+     *
+     * Everything this app writes to those folders already announces itself: the
+     * repository emits a change signal after a download finishes, a delete, or a
+     * cancellation, and the flow re-reads on that signal. The only case a signal
+     * cannot cover is a folder changed by something *outside* the app, and that is
+     * what pull-to-refresh is for -- [refresh] is the one manual way to force a
+     * re-read.
+     *
+     * `SharingStarted.Lazily` rather than `Eagerly`: the first scan should still
+     * wait until the screen is actually shown once, so a cold start that never
+     * opens this tab pays nothing. What changes is the stop behaviour -- `Lazily`
+     * keeps the subscription alive once started, where `WhileSubscribed` tears it
+     * down.
      */
     private val savedGalleries: StateFlow<List<DownloadedGallery>> =
         downloadRepository.downloadedGalleries()
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(SAVED_STOP_TIMEOUT_MS),
+                started = SharingStarted.Lazily,
                 initialValue = emptyList(),
             )
 
@@ -180,16 +209,27 @@ class DownloadsViewModel @Inject constructor(
             )
 
     /**
-     * The screen's state, assembled from the two sources that answer its two
-     * questions: the work queue for what is running, the filesystem for what is
-     * saved. Both are projected onto [DownloadEntry] so the grid can draw them
-     * with one card.
+     * Whether a pull-to-refresh is running.
+     *
+     * A separate source rather than a field on a mutable state object, because
+     * [uiState] is derived by `combine` and has nothing to mutate. Folding it in
+     * here keeps one state object for the screen while leaving the two expensive
+     * feeds untouched by a gesture.
+     */
+    private val refreshing = MutableStateFlow(false)
+
+    /**
+     * The screen's state, assembled from the sources that answer its questions: the
+     * work queue for what is running, the filesystem for what is saved, and a flag
+     * for whether the user has asked for a re-read. The first two are projected
+     * onto [DownloadEntry] so the grid can draw them with one card.
      */
     val uiState: StateFlow<DownloadsUiState> = combine(
         runningDownloads,
         savedGalleries,
         requestedPage,
-    ) { active, completed, page ->
+        refreshing,
+    ) { active, completed, page, isRefreshing ->
         val activeIds = active.mapTo(HashSet()) { it.galleryId }
 
         val all =
@@ -211,13 +251,16 @@ class DownloadsViewModel @Inject constructor(
             // back to the last real one instead of showing an empty grid.
             currentPage = page.coerceIn(1, totalPages),
             totalBytes = completed.sumOf { it.totalBytes },
+            isRefreshing = isRefreshing,
         )
     }.stateIn(
         scope = viewModelScope,
-        // The screen's own subscription is the only one, so this just holds the
-        // combined state across a configuration change. The expensive upstream
-        // work is governed by the two timeouts above.
-        started = SharingStarted.WhileSubscribed(SAVED_STOP_TIMEOUT_MS),
+        // Dropping this stops the combination, which unsubscribes from both feeds
+        // above -- but only the *progress* feed pays for that, since it restarts a
+        // poll. [savedGalleries] is `Lazily` and keeps running, so coming back does
+        // not re-walk the folders; it resumes from the list it already had and
+        // redraws instantly.
+        started = SharingStarted.WhileSubscribed(UI_STOP_TIMEOUT_MS),
         initialValue = DownloadsUiState(),
     )
 
@@ -235,24 +278,31 @@ class DownloadsViewModel @Inject constructor(
     }
 
     /**
-     * Re-reads the download folders.
+     * Pull-to-refresh: re-reads the download folders.
      *
-     * Currently unreferenced from the UI: the screen used to carry a refresh
-     * button for this, and it was removed. The button's only purpose was to cover
-     * folders changed by something *outside* this app, and on Android 11+ nothing
-     * else can write to `Android/data/...` any more -- so it spent a 48dp FAB in
-     * the corner to guard against something that cannot happen, and tapping it did
-     * nothing visible in the ordinary case.
-     *
-     * Kept rather than deleted because pull-to-refresh is the natural place for
-     * it, and the repository side ([DownloadRepository.refreshDownloads]) is
-     * already in place for that.
+     * This is now the *only* way the saved list is re-read on demand. Since
+     * [savedGalleries] no longer expires, nothing rescans the folders when the tab
+     * is reopened -- see the note there. Everything this app writes announces
+     * itself through the repository's change signal, so the one thing left for a
+     * manual refresh is a folder changed by something outside the app.
      */
     fun refresh() {
+        if (refreshing.value) return
+
         viewModelScope.launch {
-            // Ignored by the repository, but it is what makes the list re-read
-            // even though nothing visible was written.
+            refreshing.value = true
+
+            // The re-read is asynchronous: `refreshDownloads` emits a change signal
+            // and the scan happens on `Dispatchers.IO` inside the repository's own
+            // flow, so the call returns before any file has been touched. The
+            // indicator is therefore held for a short fixed window instead of
+            // being tied to the response -- there is no completion to await, and a
+            // spinner that vanished instantly would report a refresh that had not
+            // happened yet.
             downloadRepository.refreshDownloads()
+            delay(REFRESH_INDICATOR_MS)
+
+            refreshing.value = false
         }
     }
 
@@ -308,15 +358,14 @@ class DownloadsViewModel @Inject constructor(
 
     private companion object {
         /**
-         * Grace period for the on-disk list.
+         * How long the combined screen state is kept after the screen goes away.
          *
-         * Long, because losing it means re-walking every gallery folder -- and
-         * nothing outside this app can change those folders on Android 11+, so a
-         * stale list has very little opportunity to be wrong. Long enough to
-         * survive a rotation, a short trip to another tab, or a permission
-         * dialog.
+         * Long enough to survive a rotation, a short trip to another tab, or a
+         * permission dialog. It governs the *combination* only: the on-disk list
+         * behind it is `Lazily` and never stops, so this expiring does not cause a
+         * rescan -- only the WorkManager poll restarts.
          */
-        const val SAVED_STOP_TIMEOUT_MS = 30_000L
+        const val UI_STOP_TIMEOUT_MS = 30_000L
 
         /**
          * Grace period for the progress feed.
@@ -325,6 +374,17 @@ class DownloadsViewModel @Inject constructor(
          * alive. A rotation is covered; leaving the screen is not.
          */
         const val RUNNING_STOP_TIMEOUT_MS = 2_000L
+
+        /**
+         * How long the refresh indicator stays up after a pull.
+         *
+         * The re-read cannot be awaited -- the repository's signal only schedules
+         * a scan on its own flow -- so this is a deliberate fixed window rather
+         * than a completion callback. Long enough to read as "something happened"
+         * and to cover a typical scan of a few dozen galleries, short enough not to
+         * hold the gesture open.
+         */
+        const val REFRESH_INDICATOR_MS = 350L
 
         const val PAGE_SIZE = DownloadsUiState.PAGE_SIZE
     }

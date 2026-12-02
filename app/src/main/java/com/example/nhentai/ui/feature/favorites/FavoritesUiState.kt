@@ -16,6 +16,14 @@ data class FavoritesUiState(
     val isLoading: Boolean = true,
     /** True while jumping to a page, so the grid keeps the old list visible. */
     val isPageLoading: Boolean = false,
+    /**
+     * True while a pull-to-refresh is in flight.
+     *
+     * Reported by the refresh indicator rather than by the grid or the page bar,
+     * and the list stays on screen throughout -- a refresh should not blank the
+     * grid the user pulled on.
+     */
+    val isRefreshing: Boolean = false,
     val error: ApiException? = null,
     /**
      * Whether the user is signed in.

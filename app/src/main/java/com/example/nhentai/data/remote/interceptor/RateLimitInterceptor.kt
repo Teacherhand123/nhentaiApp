@@ -26,17 +26,27 @@ import java.util.concurrent.TimeUnit
  * still executed concurrently -- the lock is held only to update the window,
  * not during the wait.
  *
- * The wait is deliberately capped at [MAX_WAIT_MILLIS]. A user staring at a
- * spinner for a minute is worse than an error, and the retry interceptor will
- * pick the request up again shortly.
+ * The wait is bounded by [MAX_WAIT_MILLIS], and in practice it is usually
+ * skipped entirely rather than served. This is *not* a limit on how long the
+ * server may take to answer -- that is OkHttp's own 30-second read timeout; see
+ * `NetworkModule`. This bounds only time spent queueing locally before the
+ * request is sent.
  *
- * ## Routes the cap cannot help
+ * ## Why the cap almost never applies
+ *
+ * An exhausted budget reports a wait close to the whole window, because what has
+ * to leave the window is the oldest timestamp in it. For a one-minute route
+ * that is tens of seconds -- well past [MAX_WAIT_MILLIS] -- so the request is
+ * released immediately and the server decides. The cap only comes into play for
+ * a wait short enough to be worth serving but long enough to exceed the ceiling,
+ * which is rare.
  *
  * A few routes -- `/auth/register` at three an hour -- have a slot wait of many
- * minutes. Holding one of those for eight seconds and then sending it anyway is
- * the worst of both: the user waited, and the request is refused regardless.
- * Those are released immediately instead, and the server's own answer reaches
- * the caller sooner. See [isBeyondPacing].
+ * minutes, which is the same case in its extreme form. Holding one of those for
+ * eight seconds and then sending it anyway would be the worst of both: the user
+ * waited, and the request is refused regardless. Those are released immediately
+ * too, and the server's own answer reaches the caller sooner. See
+ * [isBeyondPacing].
  */
 internal class RateLimitInterceptor(
     /** Whether requests carry credentials, which roughly doubles the budgets. */
@@ -121,18 +131,15 @@ internal class RateLimitInterceptor(
     /**
      * True when waiting is pointless because the cap would expire first.
      *
-     * The comparison is against a multiple of the cap, not the cap itself. A
-     * request that would wait a little past eight seconds still benefits from
-     * eight seconds of it -- the server sees a slower burst either way, and the
-     * user sees the throttle.
-     *
-     * The threshold is the cap itself, so no wait is ever partly served. That is
-     * deliberate given how this app reaches the API. Most traffic goes through a
-     * proxy, and a proxy that drops mid-session is the common failure here -- not
-     * a server that is politely asking for less traffic. Holding a request for
-     * eight seconds to buy a slightly slower burst is a bad trade when the more
-     * likely outcome is that the connection fails anyway: the user waits and
-     * still gets an error. Releasing at once surfaces the real result sooner.
+     * The threshold is the cap itself, so no wait is ever partly served: a wait
+     * longer than eight seconds is not started at all, rather than served for
+     * eight seconds and then abandoned. That is deliberate given how this app
+     * reaches the API. Most traffic goes through a proxy, and a proxy that drops
+     * mid-session is the common failure here -- not a server that is politely
+     * asking for less traffic. Holding a request for eight seconds to buy a
+     * slightly slower burst is a bad trade when the more likely outcome is that
+     * the connection fails anyway: the user waits and still gets an error.
+     * Releasing at once surfaces the real result sooner.
      *
      * The practical effect is that this interceptor only smooths bursts it can
      * absorb entirely. A window that has to refill before a slot opens reports a

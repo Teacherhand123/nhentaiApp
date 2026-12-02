@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.nhentai.BuildConfig
 import com.example.nhentai.data.local.TokenProvider
 import com.example.nhentai.data.remote.NhentaiApi
+import com.example.nhentai.data.remote.UpdateApi
 import com.example.nhentai.data.remote.interceptor.AuthInterceptor
 import com.example.nhentai.data.remote.interceptor.RateLimitInterceptor
 import com.example.nhentai.data.remote.interceptor.RateLimitSnapshot
@@ -156,4 +157,35 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideNhentaiApi(retrofit: Retrofit): NhentaiApi = retrofit.create(NhentaiApi::class.java)
+
+    /**
+     * Retrofit for GitHub, kept separate from the nhentai one.
+     *
+     * A second instance rather than a second base URL on the first, because
+     * these are two unrelated services: the interceptors that make sense for
+     * nhentai (per-endpoint rate budgets, token refresh, the `User`
+     * authorization prefix) are all wrong for `api.github.com`, and the shared
+     * client's `RateLimitRegistry` would be pacing routes on a host it knows
+     * nothing about.
+     *
+     * The OkHttp client is shared, deliberately: it carries the proxy settings,
+     * and without them neither the API call nor the APK download would work on a
+     * device that reaches the internet through one.
+     */
+    @Provides
+    @Singleton
+    @Named("updateRetrofit")
+    fun provideUpdateRetrofit(
+        client: OkHttpClient,
+        json: Json,
+    ): Retrofit = Retrofit.Builder()
+        .baseUrl(UpdateApi.BASE_URL)
+        .client(client)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideUpdateApi(@Named("updateRetrofit") retrofit: Retrofit): UpdateApi =
+        retrofit.create(UpdateApi::class.java)
 }

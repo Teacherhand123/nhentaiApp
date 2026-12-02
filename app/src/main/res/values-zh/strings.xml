@@ -158,6 +158,23 @@
     <string name="settings_section_account">账号</string>
     <string name="settings_version">版本 %1$s</string>
 
+    <!-- Settings: update check -->
+    <string name="settings_update_check">检查更新</string>
+    <string name="settings_update_desc">向 GitHub 查询最新版本</string>
+    <string name="settings_update_checking">检查中…</string>
+    <string name="settings_update_uptodate">已是最新版本</string>
+    <string name="settings_update_available">发现新版本 %1$s</string>
+    <string name="settings_update_available_desc">点击可重新检查，或打开提示进行安装</string>
+    <string name="settings_update_downloading">正在下载 %1$s…</string>
+    <string name="settings_update_installer_opened">已打开安装程序</string>
+    <string name="settings_update_installer_desc">请按系统提示完成安装</string>
+    <string name="settings_update_need_permission">请允许本应用安装应用</string>
+    <string name="settings_update_need_permission_desc">点击打开设置，然后重试</string>
+    <string name="settings_update_failed">检查更新失败</string>
+    <string name="settings_update_dialog_title">更新到 %1$s？</string>
+    <string name="settings_update_dialog_body">只有确认后才会开始下载，下载完成后会自动打开安装界面。</string>
+    <string name="settings_update_dialog_accept">下载</string>
+
     <!-- Settings: personalization -->
     <string name="settings_accent_title">主题色</string>
     <string name="settings_accent_desc">其余颜色都由它派生，因此应用始终清晰可读。</string>
@@ -322,11 +339,7 @@
 
     <!-- Session and download events -->
     <string name="session_expired_message">会话已过期。请到设置中重新登录。</string>
-    <string name="download_queued">下载已加入队列</string>
-    <string name="download_complete">下载完成</string>
-    <string name="download_failed_unreachable">下载已停止 — 无法连接服务器</string>
-    <string name="download_failed">重试全部失败，下载未完成</string>
-    <string name="download_cancelled">下载已取消</string>
+
 
     <!-- Upload age -->
     <string name="uploaded_past_3_days">过去 3 天</string>

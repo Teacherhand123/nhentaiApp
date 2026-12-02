@@ -186,6 +186,64 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Pull-to-refresh: re-fetches the page the user is on.
+     *
+     * Unlike [retry], this ignores whether the last error was retryable. A pull
+     * is an unambiguous "ask again" -- the user has decided the network or the
+     * server has recovered -- so it always issues the request.
+     *
+     * The *current* page is reloaded rather than page 1. Throwing the user back
+     * to the start of the catalogue because they pulled on page 40 would lose
+     * their place for no reason: the gesture asks for fresh data, not for a
+     * different list.
+     *
+     * The in-flight guard in [loadPage] would treat "same page, request already
+     * active" as a duplicate and return early, so the job is cancelled first -- a
+     * pull during a slow load has to restart it, not be swallowed by it.
+     */
+    fun refresh() {
+        // Cancel first: `loadPage` treats "same page, request already in flight"
+        // as a duplicate and returns early, which would make a pull during a
+        // slow load do nothing at all.
+        pageJob?.cancel()
+
+        val target = _uiState.value.currentPage
+        _uiState.update { it.copy(isRefreshing = true, error = null) }
+
+        pageJob = viewModelScope.launch {
+            val result = fetchPage(_uiState.value.filter, target)
+
+            result.fold(
+                onSuccess = { paged ->
+                    _uiState.update {
+                        it.copy(
+                            currentPage = paged.page,
+                            totalPages = paged.totalPages.coerceAtLeast(1),
+                            galleries = paged.items.distinctBy { gallery -> gallery.id },
+                            isLoading = false,
+                            isPageLoading = false,
+                            isRefreshing = false,
+                            error = null,
+                        )
+                    }
+                },
+                onFailure = { throwable ->
+                    val error = throwable as? ApiException ?: ApiException.Unknown(throwable)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isPageLoading = false,
+                            isRefreshing = false,
+                            error = error,
+                        )
+                    }
+                    _effects.send(HomeEffect.ShowMessage(error.toEffect()))
+                },
+            )
+        }
+    }
+
     fun retryConfig() {
         _uiState.update { it.copy(configError = null) }
         loadConfig()

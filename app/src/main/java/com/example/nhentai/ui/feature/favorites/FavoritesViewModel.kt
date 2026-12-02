@@ -144,6 +144,57 @@ class FavoritesViewModel @Inject constructor(
     }
 
     /**
+     * Pull-to-refresh: re-fetches the current page.
+     *
+     * The current page rather than the first, for the same reason as Home: the
+     * gesture asks for fresh data, not for a different list, and dropping the user
+     * back to page 1 would lose their place for nothing.
+     *
+     * [loadPage] refuses a request for the page already showing while one is in
+     * flight, so the job is cancelled first -- otherwise a pull during a slow load
+     * would be swallowed as a duplicate.
+     */
+    fun refresh() {
+        if (!_uiState.value.isSignedIn) return
+
+        pageJob?.cancel()
+        val target = _uiState.value.currentPage
+        _uiState.update { it.copy(isRefreshing = true, error = null) }
+
+        pageJob = viewModelScope.launch {
+            galleryRepository.getFavorites(page = target).fold(
+                onSuccess = { paged ->
+                    _uiState.update {
+                        it.copy(
+                            currentPage = paged.page,
+                            totalPages = paged.totalPages.coerceAtLeast(1),
+                            galleries = paged.items
+                                .distinctBy { gallery -> gallery.id }
+                                .map { gallery -> gallery.copy(isFavorited = true) },
+                            isLoading = false,
+                            isPageLoading = false,
+                            isRefreshing = false,
+                            error = null,
+                        )
+                    }
+                },
+                onFailure = { throwable ->
+                    val error = throwable as? ApiException ?: ApiException.Unknown(throwable)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isPageLoading = false,
+                            isRefreshing = false,
+                            error = error,
+                        )
+                    }
+                    _effects.send(FavoritesEffect.ShowMessage(error.toMessage()))
+                },
+            )
+        }
+    }
+
+    /**
      * Flips a gallery's favourite state.
      *
      * The card is **not** removed from the list. Tapping the heart here is as easy

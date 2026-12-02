@@ -226,10 +226,10 @@ class DetailViewModel @Inject constructor(
             downloadRepository.download(galleryId).fold(
                 onSuccess = {
                     _uiState.update { it.copy(isDownloadStarting = false) }
-                    // No message here: the repository emits `DownloadEvent.Started`
-                    // and the root of the app shows it. A second snackbar from this
-                    // screen said the same thing twice, and the two competed for
-                    // the same spot at the bottom of the display.
+                    // No message on success. Download outcomes are shown on the
+                    // downloads screen -- a card that turns into its finished state
+                    // -- and nothing is announced over the rest of the app. Saying
+                    // "queued" here as well would be the same news twice.
                 },
                 onFailure = { throwable ->
                     _uiState.update { it.copy(isDownloadStarting = false) }

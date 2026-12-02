@@ -183,20 +183,29 @@ fun TopBannerHost(
     var lastSeen by remember { mutableStateOf<Pair<String, BannerTone>?>(null) }
 
     val identity = message?.let { it.text to it.tone }
+    // TEMP DIAGNOSTIC -- remove once the repeat rate is measured.
+    android.util.Log.d(
+        "BannerDiag",
+        "compose current=${message?.text} identity=$identity lastSeen=$lastSeen" +
+            " arrival=${arrival[0]} shown=${shown?.text} visible=$visible",
+    )
     if (identity != null && identity != lastSeen) {
         lastSeen = identity
         arrival[0]++
+        android.util.Log.d("BannerDiag", "ARRIVAL -> ${arrival[0]} for $identity")
     }
 
     LaunchedEffect(arrival[0]) {
         val current = message ?: return@LaunchedEffect
 
+        android.util.Log.d("BannerDiag", "EFFECT-START arrival=${arrival[0]} text=${current.text}")
         shown = current
         visible = true
 
         delay(dwellMillis(current))
 
         // Only retract if nothing newer replaced it while waiting.
+        android.util.Log.d("BannerDiag", "EFFECT-DWELL-DONE text=${current.text}")
         visible = false
     }
 
@@ -225,14 +234,24 @@ fun TopBannerHost(
     // host is still composed is the signal: by the time this delay elapses the
     // slide-out has been drawn for its whole duration.
     LaunchedEffect(visible) {
+        android.util.Log.d("BannerDiag", "VISIBLE-EFFECT visible=$visible shown=${shown?.text}")
         if (!visible && shown != null) {
             delay(EXIT_MILLIS.toLong())
             val finished = shown
             shown = null
-            // Dropping the identity as well, so the same message arriving again
-            // later counts as a new arrival and re-enters rather than being
-            // swallowed as a duplicate.
-            lastSeen = null
+            // NOT cleared here.
+            //
+            // Clearing it made every queued copy of an identical message look like
+            // a fresh arrival: play, finish, clear, recognise the next copy as new,
+            // play again. Measured on device, that ran forever -- `arrival` climbed
+            // 1, 2, 3 ... 27+ at one banner every 2.4 seconds while the queue
+            // drained, because each copy re-armed the one before it.
+            //
+            // Leaving the identity in place means a repeat of the message just
+            // shown is not treated as new. A genuinely different message still is,
+            // and a message arriving much later still is too -- `lastSeen` only
+            // holds the most recent one.
+            android.util.Log.d("BannerDiag", "FINISHED ${finished?.text} -> onFinished")
             // Told only after the animation, so the next banner does not slide in
             // on top of one that is still sliding out.
             if (finished != null) queue.onFinished(finished)

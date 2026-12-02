@@ -6,6 +6,27 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!--
+      Lets the app hand a downloaded APK to the system installer.
+
+      A normal permission, so there is nothing to request at runtime. What the
+      user must grant is the separate per-app "install unknown apps" toggle,
+      which cannot be requested programmatically and is instead opened from
+      Settings when the installer refuses to start.
+
+      Only the update feature needs it. Without the declaration Android refuses
+      the install intent outright.
+    -->
+    <!--
+      Note for anyone reading this with Play Store plans: Google classifies
+      self-updating apps under this permission as a policy violation. That does
+      not apply here, because this build is distributed from GitHub as an APK
+      rather than through Play.
+    -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackages" />
+
+    <!--
       Predictive back is disabled on purpose.
 
       With android:enableOnBackInvokedCallback="true", a back *gesture* makes the
@@ -49,6 +70,28 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          Serves the downloaded update APK to the system installer.
+
+          The installer runs in a different process and cannot read files this app
+          owns, so the package is handed over as a content:// URI with a one-shot
+          read grant. The authority is built from the application id so a debug
+          build and a release build on the same device do not collide.
+
+          Exported is false: nothing outside this app should be able to enumerate
+          or read what it serves. The installer does not need the provider to be
+          exported, because the grant travels with the intent.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_file_paths" />
+        </provider>
 
         <!--
           WorkManager initialises itself through a ContentProvider by default, which

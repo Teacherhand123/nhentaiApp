@@ -61,6 +61,7 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
+import com.example.nhentai.ui.component.PullToRefresh
 import com.example.nhentai.ui.feature.home.CardOverlayPill
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
@@ -171,6 +172,7 @@ fun DownloadsRoute(
             onNext = viewModel::goToNextPage,
             onLast = viewModel::goToLastPage,
             onGoToPage = viewModel::goToPage,
+            onRefresh = viewModel::refresh,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
     }
@@ -189,6 +191,8 @@ private fun DownloadsContent(
     onNext: () -> Unit,
     onLast: () -> Unit,
     onGoToPage: (Int) -> Unit,
+    /** Pull-to-refresh: re-reads the download folders from disk. */
+    onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -222,60 +226,72 @@ private fun DownloadsContent(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (uiState.isEmpty) {
-            Box(
-                Modifier.fillMaxSize().statusBarsPadding(),
-                contentAlignment = Alignment.Center,
-            ) {
-                EmptyState(
-                    icon = Icons.Outlined.Download,
-                    title = stringResource(R.string.downloads_empty_title),
-                    description = stringResource(R.string.downloads_empty_desc),
-                )
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                state = gridState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
-                    // No pill on this screen, so the status-bar inset is the only
-                    // thing kept at the top.
-                    top = statusBarInset,
-                    // Reserve the bar's measured footprint so the last row is not
-                    // hidden behind it.
-                    bottom = pagerHeight + 12.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(uiState.entries, key = { it.galleryId }) { entry ->
-                    DownloadCard(
-                        entry = entry,
-                        onClick = { bounds -> onGalleryClick(entry.galleryId, bounds) },
-                        onCancel = { onCancel(entry.galleryId) },
-                        onResume = { onResume(entry.galleryId) },
-                        onRequestDelete = { pendingDelete = it },
+        // Wraps the empty state as well as the grid, unlike Favourites.
+        //
+        // Since the saved list no longer rescans when the tab is reopened, this
+        // gesture is the *only* way to pick up a folder changed by something
+        // outside the app. Leaving the empty state out would mean the one screen
+        // where a newly appeared gallery most needs to be found is also the one
+        // that cannot be pulled.
+        PullToRefresh(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefresh,
+        ) {
+            if (uiState.isEmpty) {
+                Box(
+                    Modifier.fillMaxSize().statusBarsPadding(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyState(
+                        icon = Icons.Outlined.Download,
+                        title = stringResource(R.string.downloads_empty_title),
+                        description = stringResource(R.string.downloads_empty_desc),
                     )
                 }
-            }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        // No pill on this screen, so the status-bar inset is the
+                        // only thing kept at the top.
+                        top = statusBarInset,
+                        // Reserve the bar's measured footprint so the last row is
+                        // not hidden behind it.
+                        bottom = pagerHeight + 12.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(uiState.entries, key = { it.galleryId }) { entry ->
+                        DownloadCard(
+                            entry = entry,
+                            onClick = { bounds -> onGalleryClick(entry.galleryId, bounds) },
+                            onCancel = { onCancel(entry.galleryId) },
+                            onResume = { onResume(entry.galleryId) },
+                            onRequestDelete = { pendingDelete = it },
+                        )
+                    }
+                }
 
-            PageBar(
-                currentPage = uiState.currentPage,
-                totalPages = uiState.totalPages,
-                // Nothing is being fetched from anywhere; a page change is one
-                // slice of an in-memory list and is instant.
-                isLoading = false,
-                onFirst = onFirst,
-                onPrevious = onPrevious,
-                onNext = onNext,
-                onLast = onLast,
-                onGoToPage = onGoToPage,
-                onHeightChanged = { pagerHeight = it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+                PageBar(
+                    currentPage = uiState.currentPage,
+                    totalPages = uiState.totalPages,
+                    // Nothing is being fetched from anywhere; a page change is one
+                    // slice of an in-memory list and is instant.
+                    isLoading = false,
+                    onFirst = onFirst,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onLast = onLast,
+                    onGoToPage = onGoToPage,
+                    onHeightChanged = { pagerHeight = it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
 }

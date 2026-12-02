@@ -19,11 +19,10 @@ Browsing, filtering and offline reading are complete:
 - **Downloads** — per-page, resumable, readable with no network at all.
 - **Favourites, sessions and API keys** on a signed-in account.
 - **Settings** — a list of sections, each on its own screen: accent colour, light/dark,
-  storage limit, cache management, and a **UI language switch** between English and
-  Chinese.
-- **In-app notifications** — every transient message in the app, from a download
-  finishing to a sign-out confirmation, is announced by the same capsule banner
-  dropping in from the top of the screen.
+  storage limit, cache management, a **UI language switch** between English and
+  Chinese, and a manually triggered **update check**.
+- **In-app notifications** — transient messages from every screen except downloads
+  are announced by the same capsule banner dropping in from the top.
 
 Bottom bar order is Home → Favourites → Downloads → Settings.
 
@@ -159,7 +158,7 @@ The implementation overrides two composition locals:
 `Expected an activity context for creating a HiltViewModelFactory`. The activity context
 stays, and only the resources are swapped.
 
-All 291 user-facing strings live in `values/strings.xml` with a full translation in
+All 298 user-facing strings live in `values/strings.xml` with a full translation in
 `values-zh/strings.xml`.
 
 ---
@@ -269,6 +268,21 @@ at page granularity and a saved gallery is readable with no network at all.
 Storage layout is `getExternalFilesDir("manga")/{galleryId}/`, and the first page
 doubles as the cover — which is what makes the downloads screen work with the radio off.
 
+### Refresh
+
+Home, Favourites and Downloads all take a pull-to-refresh, through one shared
+`PullToRefresh` wrapper rather than three call sites that could drift apart.
+
+On Downloads it is the *only* way to re-read the folders on demand. The saved list used
+to keep a 30-second grace period, which meant leaving the tab and coming back minutes
+later paid for a full rescan — listing every directory, counting every page file,
+parsing every `.meta.json`. It is now held for the lifetime of the view model, and
+nothing rescans it on return, on a timer, or because the tab was re-selected.
+
+Everything this app writes to those folders still announces itself through the
+repository's change signal, so the only case left for a manual pull is a folder touched
+by something outside the app.
+
 ---
 
 ## Reading progress
@@ -358,6 +372,58 @@ file in place, so the two are not duplicates of one another.
 
 ---
 
+## Updating
+
+The About section carries the running version and a check for a newer release. Nothing
+happens until the check is tapped: opening Settings costs no request and no GitHub
+quota, and declining the offered update starts no download.
+
+### Where the version comes from
+
+`GET https://api.github.com/repos/Teacherhand123/nhentaiApp/releases/latest`.
+
+A second Retrofit instance on its own base URL rather than another method on
+`NhentaiApi`: these are two unrelated services, and the interceptors that make the
+nhentai client work — per-endpoint rate budgets, token refresh, the `User`
+authorization prefix — are all wrong for `api.github.com`. The OkHttp client *is*
+shared, deliberately, because it carries the proxy configuration and the APK is served
+from a third host (`objects.githubusercontent.com`) that nothing else reaches.
+
+### Comparing versions
+
+`tag_name` against `BuildConfig.VERSION_NAME`, both parsed into a `major.minor.patch`
+triple. Not the strings — `"1.10.0" < "1.9.0"` is true lexicographically and false
+semantically. Not `versionCode` either: that is a monotonic build counter (1, 2, 3)
+with no arithmetic relationship to `1.1.0`.
+
+Equal versions are not an update, so a release already published for the running build
+is not offered forever. A tag that cannot be parsed is never offered.
+
+### Installing
+
+Android forbids silent installs, so the app downloads the APK and then hands it to the
+system installer through `ACTION_VIEW` on a `content://` URI. The user completes the
+install themselves; nothing can bypass that.
+
+- The package is written to `files/updates/` under a `.part` name and renamed only when
+complete, so a file that exists is a file that is whole.
+- A `FileProvider` exposes exactly that one directory. The installer runs in another
+process and could not otherwise read a file this app owns, and the read grant travels
+with the intent.
+- `REQUEST_INSTALL_PACKAGES` is declared, and `canRequestPackageInstalls()` is checked
+before launching: since Android 8 the installer refuses silently otherwise, offering
+the user nothing to act on.
+
+### Cleaning up
+
+The installer package is deleted on the *next* launch, not when the install finishes.
+Neither outcome is observable at that moment: a successful install replaces this
+package and kills the process, and whether the user cancelled is not reported reliably
+— most ROMs return `RESULT_CANCELED` regardless. `AppStartup` clears the directory on
+every start, which covers both.
+
+---
+
 ## Notices
 
 There is one place a transient message can appear, and it is the top of the screen.
@@ -366,13 +432,29 @@ There is one place a transient message can appear, and it is the top of the scre
 
 A snackbar sits at the bottom, where this app puts the page bar, the bottom navigation,
 and — on a detail screen — the floating buttons. It was landing on controls the user
-was about to press. It also meant each screen assembled its own: a download notice slid
-down from the top as a capsule while a sign-out confirmation slid up from the bottom as
-a rounded rectangle, and nothing but coincidence kept them alike.
+was about to press. It also meant each screen assembled its own: a notice slid down
+from the top as a capsule while a sign-out confirmation slid up from the bottom as a
+rounded rectangle, and nothing but coincidence kept them alike.
 
 So `TopBannerHost` is now the only host, mounted once above the navigation graph in
-`NhentaiApp`. Every message — downloads, an expired session, favourites, settings, the
-reader — goes through it.
+`NhentaiApp`. Every message — an expired session, favourites, settings, the reader —
+goes through it.
+
+### Downloads are deliberately silent
+
+Nothing about a download is announced here. Download state lives on the downloads
+screen itself — a card that turns into its finished state, a badge, a progress ring —
+and that screen is the only place it is reported.
+
+An earlier version emitted four events per gallery (`Started`, `Completed`, `Failed`,
+`Cancelled`) and showed each as a banner. That was removed for two reasons. A batch of
+five downloads produced ten notices, which queued up faster than a person could dismiss
+them; and the queue had a defect that made an identical message re-arm itself, so the
+stream never ended.
+
+The `DownloadEvents` class survives, but carries no message and no event type — just a
+bare signal that wakes the progress poller in `DownloadRepository.activeDownloads`.
+Deleting it would not remove a feature; it would stop the downloads screen updating.
 
 ### One shape
 
@@ -382,8 +464,8 @@ tall enough). Three tones decide the colours:
 
 | Tone | Used for | Container |
 | --- | --- | --- |
-| `Success` | sign-in, registration, cache cleared, download finished | accent container |
-| `Info` | sign-out, download cancelled, ordinary confirmations | accent container |
+| `Success` | sign-in, registration, cache cleared | accent container |
+| `Info` | sign-out, ordinary confirmations | accent container |
 | `Error` | network failure, rate limit, anything that did not work | error container |
 
 `Error` is deliberately the fixed red rather than the user's accent: an error tinted
@@ -394,8 +476,8 @@ error role.
 
 `BannerQueueState` holds the queue and is reached through `LocalBannerQueue`, a
 composition local provided above the navigation graph. Two speakers can therefore fire
-at once without either being lost or overwriting the other mid-read — a download can
-finish while a settings confirmation is still on screen.
+at once without either being lost or overwriting the other mid-read — a session can
+expire while a settings confirmation is still on screen.
 
 The local has no default value, on purpose. A screen that emitted into a queue of its
 own would be shown by a host that does not exist and would fail silently, which is the

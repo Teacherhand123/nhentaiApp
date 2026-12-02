@@ -24,6 +24,15 @@ data class HomeUiState(
     val isLoading: Boolean = true,
     /** True while jumping to a page, so the grid can keep the old list visible. */
     val isPageLoading: Boolean = false,
+    /**
+     * True while a pull-to-refresh is in flight.
+     *
+     * Separate from [isLoading] and [isPageLoading] because it is reported by a
+     * different control: the refresh indicator the user is holding, not the page
+     * bar or a centred spinner. Keeping the list on screen is part of the point --
+     * a refresh should not blank the grid the user pulled on.
+     */
+    val isRefreshing: Boolean = false,
     val error: ApiException? = null,
     val configReady: Boolean = false,
     val configError: ApiException? = null,

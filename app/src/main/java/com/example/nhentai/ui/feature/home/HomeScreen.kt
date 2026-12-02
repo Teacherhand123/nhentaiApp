@@ -33,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -55,6 +54,7 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
+import com.example.nhentai.ui.component.PullToRefresh
 import com.example.nhentai.ui.component.RoundActionButton
 import com.example.nhentai.ui.component.RoundActionDefaults
 import com.example.nhentai.ui.component.LocalBannerQueue
@@ -219,6 +219,7 @@ fun HomeRoute(
             uiState = uiState,
             onSearchClick = { showSearchDialog = true },
             onGalleryClick = onGalleryClick,
+            onRefresh = viewModel::refresh,
             onRetry = {
                 viewModel.retry()
                 viewModel.retryConfig()
@@ -271,6 +272,8 @@ private fun HomeContent(
     /** Opens the search dialog. */
     onSearchClick: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    /** Pull-to-refresh: re-fetches the page the feed is showing. */
+    onRefresh: () -> Unit,
     onRetry: () -> Unit,
     onFirst: () -> Unit,
     onPrevious: () -> Unit,
@@ -312,6 +315,19 @@ private fun HomeContent(
     var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
 
     Box(modifier = modifier.fillMaxSize()) {
+    // Wraps every state, not just the populated grid, so an empty feed or a failed
+    // request can be pulled as well -- those are exactly the cases where the user
+    // most wants to try again, and the retry button alone leaves the gesture doing
+    // nothing on the screen that needs it most.
+    //
+    // Disabled while the first load is still in flight: there is nothing to
+    // refresh over an initial spinner, and letting the gesture fire there would
+    // issue a second request for a page that has not arrived yet.
+    PullToRefresh(
+        isRefreshing = uiState.isRefreshing,
+        onRefresh = onRefresh,
+        enabled = !(uiState.isLoading && uiState.galleries.isEmpty()),
+    ) {
     when {
         uiState.isLoading && uiState.galleries.isEmpty() -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -401,6 +417,7 @@ private fun HomeContent(
                 }
             }
         }
+    }
     }
 
             // Top chrome: the search and filter entry points.

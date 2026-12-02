@@ -10,9 +10,14 @@ package com.example.nhentai.data.remote.interceptor
  * as one bucket would either throttle far too early or blow through the tighter
  * endpoint's budget, so the quota is keyed by route.
  *
- * Authenticated budgets (a user token or API key) are roughly double the
- * anonymous ones. [authenticated] is supplied at construction time from whether
- * a key is actually configured, so the app never polishes an assumed budget.
+ * Authenticated budgets (a signed-in user's token) are roughly double the
+ * anonymous ones. There is no API key any more -- see `AuthInterceptor` for why
+ * one is deliberately not shipped -- so "authenticated" means exactly "the user
+ * has signed in".
+ *
+ * That fact is decided per request rather than once at startup, because a user
+ * can sign in or out while the app is running: `ruleFor` takes it as an
+ * argument, supplied by `RateLimitInterceptor` from the live token state.
  */
 internal data class RateLimitRule(
     /** Requests permitted inside [windowMillis]. */

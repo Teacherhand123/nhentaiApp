@@ -29,6 +29,7 @@ import com.example.nhentai.ui.feature.settings.account.AccountViewModel
 import com.example.nhentai.ui.feature.settings.account.accountMessageTexts
 import com.example.nhentai.ui.feature.settings.components.SettingsDetailScaffold
 import com.example.nhentai.ui.feature.settings.components.SettingsSection
+import com.example.nhentai.ui.feature.settings.sections.AboutSettingsSection
 import com.example.nhentai.ui.feature.settings.sections.AccountSettingsSection
 import com.example.nhentai.ui.feature.settings.sections.PersonalizationSettingsSection
 import com.example.nhentai.ui.feature.settings.sections.StorageSettingsSection
@@ -62,11 +63,13 @@ fun SettingsSectionRoute(
     viewModel: AccountViewModel = hiltViewModel(),
     storageViewModel: StorageViewModel = hiltViewModel(),
     readerPreferences: ReaderPreferences = hiltViewModel<SettingsPreferencesHolder>().preferences,
+    updateViewModel: UpdateViewModel = hiltViewModel(),
     themeViewModel: ThemeViewModel = hiltViewModel(),
     languageViewModel: LanguageViewModel = hiltViewModel(),
 ) {
     val accountState by viewModel.uiState.collectAsStateWithLifecycle()
     val storageState by storageViewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
     val readerSettings by readerPreferences.settings
         .collectAsStateWithLifecycle(initialValue = ReaderSettings())
 
@@ -178,14 +181,17 @@ fun SettingsSectionRoute(
             )
 
             // No title: the screen's own heading already says "About".
-            SettingsSectionKey.ABOUT -> SettingsSection(title = null) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
+            SettingsSectionKey.ABOUT -> AboutSettingsSection(
+                state = updateState,
+                versionText = stringResource(
+                    R.string.settings_version,
+                    updateViewModel.currentVersion,
+                ),
+                onCheckForUpdate = updateViewModel::checkForUpdate,
+                onDownloadAndInstall = updateViewModel::downloadAndInstall,
+                onCancelDownload = updateViewModel::cancelDownload,
+                onOpenInstallPermission = updateViewModel::openInstallPermissionSettings,
+            )
         }
     }
 }

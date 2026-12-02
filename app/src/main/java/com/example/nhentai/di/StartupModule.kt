@@ -7,6 +7,7 @@ import com.example.nhentai.data.repository.AuthRepositoryImpl
 import com.example.nhentai.data.storage.QuotaCheck
 import com.example.nhentai.data.storage.StorageQuota
 import com.example.nhentai.domain.repository.AuthRepository
+import com.example.nhentai.domain.repository.UpdateRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,10 +30,17 @@ class AppStartup @Inject constructor(
     private val authRepository: AuthRepository,
     private val authRepositoryImpl: AuthRepositoryImpl,
     private val storageQuota: StorageQuota,
+    private val updateRepository: UpdateRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     fun initialize() {
+        // A downloaded update APK is dead weight the moment the installer is done
+        // with it, and neither outcome can be observed at that moment: a
+        // successful install kills this process, and whether the user cancelled
+        // is not reported reliably. So every launch clears the leftovers.
+        scope.launch { runCatching { updateRepository.clearDownloadedInstaller() } }
+
         scope.launch {
             // 1. Render the cached account immediately. No network involved.
             authRepository.restoreSession()

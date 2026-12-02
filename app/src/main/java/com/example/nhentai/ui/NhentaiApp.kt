@@ -106,7 +106,6 @@ fun NhentaiApp(
         queue = bannerQueue,
     )
 
-    val downloadEventsViewModel: DownloadEventHolder = hiltViewModel()
 
     // The bottom bar is hidden on immersive destinations such as the reader.
     val showBottomBar = currentDestination?.hierarchy?.any { dest ->
@@ -394,21 +393,6 @@ fun NhentaiApp(
         // SystemBarStyle, which several OEM skins ignore.
         StatusBarScrim(modifier = Modifier.align(Alignment.TopCenter))
 
-        // Declared here rather than at the top of the function so it is a child of
-        // this `Box` -- the one place that stacks over the navigation graph.
-        DownloadEventHost(
-            events = downloadEventsViewModel.events,
-            queue = bannerQueue,
-            onOpenDownloads = {
-                // The completion notice offers "View", and the only sensible place
-                // to view a finished download is the tab that lists them. Switching
-                // tabs rather than pushing a screen keeps back doing what it always
-                // does.
-                chrome.reset()
-                navController.navigateToTopLevel(TopLevelDestination.DOWNLOADS)
-            },
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
     }
     }
 }

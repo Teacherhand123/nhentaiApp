@@ -4,10 +4,12 @@ import com.example.nhentai.data.repository.AuthRepositoryImpl
 import com.example.nhentai.data.repository.ConfigRepositoryImpl
 import com.example.nhentai.data.repository.DownloadRepositoryImpl
 import com.example.nhentai.data.repository.GalleryRepositoryImpl
+import com.example.nhentai.data.repository.UpdateRepositoryImpl
 import com.example.nhentai.domain.repository.AuthRepository
 import com.example.nhentai.domain.repository.ConfigRepository
 import com.example.nhentai.domain.repository.DownloadRepository
 import com.example.nhentai.domain.repository.GalleryRepository
+import com.example.nhentai.domain.repository.UpdateRepository
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -34,4 +36,8 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindDownloadRepository(impl: DownloadRepositoryImpl): DownloadRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindUpdateRepository(impl: UpdateRepositoryImpl): UpdateRepository
 }

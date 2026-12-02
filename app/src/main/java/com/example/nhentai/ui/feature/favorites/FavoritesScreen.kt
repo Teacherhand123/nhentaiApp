@@ -52,6 +52,7 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
+import com.example.nhentai.ui.component.PullToRefresh
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
@@ -174,6 +175,7 @@ fun FavoritesRoute(
             onNext = viewModel::goToNextPage,
             onLast = viewModel::goToLastPage,
             onGoToPage = viewModel::goToPage,
+            onRefresh = viewModel::refresh,
             onRetry = viewModel::retry,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
@@ -192,6 +194,8 @@ private fun FavoritesContent(
     onNext: () -> Unit,
     onLast: () -> Unit,
     onGoToPage: (Int) -> Unit,
+    /** Pull-to-refresh: re-fetches the page the list is showing. */
+    onRefresh: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -264,31 +268,42 @@ private fun FavoritesContent(
             }
 
             else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    state = gridState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        // No pill on this screen, so the status-bar inset is the only
-                        // thing kept at the top.
-                        top = statusBarInset,
-                        // The scaffold already reserves the bottom bar and the system
-                        // navigation area, so only the pager needs extra room -- and
-                        // it is the pager's *measured* footprint, not a constant.
-                        bottom = pagerHeight + 12.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                // Only the populated grid is wrapped. The other branches are
+                // centred messages with their own way forward -- a sign-in button,
+                // a retry button -- and a pull over one of those would either
+                // fight the centred content for the gesture or offer a second,
+                // invisible way to do what the button already says.
+                PullToRefresh(
+                    isRefreshing = uiState.isRefreshing,
+                    onRefresh = onRefresh,
                 ) {
-                    items(uiState.galleries, key = { it.id }) { gallery ->
-                        FavoriteCard(
-                            gallery = gallery,
-                            isUpdating = gallery.id in uiState.updatingIds,
-                            onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
-                            onToggle = { onToggle(gallery.id) },
-                        )
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            // No pill on this screen, so the status-bar inset is
+                            // the only thing kept at the top.
+                            top = statusBarInset,
+                            // The scaffold already reserves the bottom bar and the
+                            // system navigation area, so only the pager needs extra
+                            // room -- and it is the pager's *measured* footprint,
+                            // not a constant.
+                            bottom = pagerHeight + 12.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(uiState.galleries, key = { it.id }) { gallery ->
+                            FavoriteCard(
+                                gallery = gallery,
+                                isUpdating = gallery.id in uiState.updatingIds,
+                                onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
+                                onToggle = { onToggle(gallery.id) },
+                            )
+                        }
                     }
                 }
 

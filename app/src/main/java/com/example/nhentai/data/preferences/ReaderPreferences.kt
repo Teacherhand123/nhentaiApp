@@ -30,7 +30,14 @@ data class ReaderSettings(
      * which is not a call to make on their behalf. Default on.
      */
     val prefetchOnWifiOnly: Boolean = true,
-    /** How many pages ahead to warm. */
+    /**
+     * How many pages ahead to warm.
+     *
+     * `0` disables prefetching entirely rather than meaning "warm the page you
+     * are on" -- `PagePrefetcher` returns early on anything `<= 0`, and the
+     * settings screen renders that value as an explicit "off" rather than as a
+     * count of zero pages.
+     */
     val prefetchPageCount: Int = 1,
 )
 

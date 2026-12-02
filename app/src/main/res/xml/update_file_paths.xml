@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What the update FileProvider is allowed to serve.
+
+  Exactly one directory: files/updates/, where a downloaded installer package
+  lives for the few seconds between the download finishing and the system
+  installer reading it. Nothing else in the app's storage is reachable through
+  this authority: not the gallery downloads, not the image cache, not the
+  preference stores.
+
+  The files-path element resolves against Context.getFilesDir(), which is where
+  UpdatePackageStore writes.
+-->
+<paths>
+    <files-path
+        name="updates"
+        path="updates/" />
+</paths>

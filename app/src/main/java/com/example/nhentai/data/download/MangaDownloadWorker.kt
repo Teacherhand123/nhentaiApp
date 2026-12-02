@@ -53,11 +53,12 @@ class MangaDownloadWorker @AssistedInject constructor(
     private val metaStore: DownloadMetaStore,
     private val reachability: ServerReachability,
     /**
-     * How the worker tells the user what happened.
+     * Wakes the downloads screen's progress poller when this run ends.
      *
-     * Injected rather than reported through WorkManager's own `output`, because a
-     * terminal `Result` carries no message and nothing observes it: the downloads
-     * screen reads the filesystem, not the work record.
+     * Carries no message: the outcome is visible on the card itself once the run
+     * stops. Reported through this rather than WorkManager's own `output` because
+     * nothing observes `output` -- the screen reads the filesystem, not the work
+     * record.
      */
     private val events: DownloadEvents,
 ) : CoroutineWorker(context, params) {
@@ -66,6 +67,32 @@ class MangaDownloadWorker @AssistedInject constructor(
 
     /** Paces requests independently of how many slots are free. */
     private val rate = TokenBucket(REQUESTS_PER_SECOND)
+
+    /**
+     * Last time progress was written to WorkManager, in `System.nanoTime` terms.
+     *
+     * Guarded by its own lock because [downloadAll] publishes from as many
+     * coroutines as the semaphore allows at once. Zero means "nothing written
+     * yet", which lets the very first page through immediately.
+     */
+    private var lastProgressWriteNanos = 0L
+    private val progressLock = Any()
+
+    /**
+     * True when at least [PROGRESS_INTERVAL_MS] has passed since the last write.
+     *
+     * A plain rate limit rather than a debounce: the caller publishes when this
+     * says so and moves on, so no page is ever held waiting for a window to close,
+     * and the counter it reports is always the live one.
+     */
+    private fun shouldPublishProgress(): Boolean = synchronized(progressLock) {
+        val now = System.nanoTime()
+        val elapsedMs = (now - lastProgressWriteNanos) / 1_000_000
+        if (lastProgressWriteNanos != 0L && elapsedMs < PROGRESS_INTERVAL_MS) return false
+
+        lastProgressWriteNanos = now
+        true
+    }
 
     /** Cached: the client keeps its pool and proxy setup. */
     private val downloadClient by lazy { reachability.downloadClient() }
@@ -89,11 +116,7 @@ class MangaDownloadWorker @AssistedInject constructor(
             // to finish or remove it -- so one is written from what the folder
             // alone can say.
             ensureDescribable(galleryId)
-            // Reported, not just logged. A route that has gone away -- the radio,
-            // the uplink, a proxy -- is the *most* likely failure a user will hit,
-            // and it is the one they can act on, so silence here would be the
-            // worst case.
-            events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
+            events.emit()
             return@withContext Result.failure()
         }
 
@@ -110,18 +133,11 @@ class MangaDownloadWorker @AssistedInject constructor(
             if (error.isConnectivityFailure()) {
                 Log.w(TAG, "server unreachable, not retrying gallery $galleryId")
                 ensureDescribable(galleryId)
-                // Same reasoning as the probe above: this is the first request, so
-                // a dead route fails it before any page is attempted, and retrying
-                // would only cost the full API timeout five times over.
-                events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
+                events.emit()
                 return@withContext Result.failure()
             }
-            // A failure that is *not* connectivity gets the normal retry budget,
-            // so the user is only told once that budget is spent.
             val result = retryOrFail()
-            if (runAttemptCount + 1 >= MAX_ATTEMPTS) {
-                events.emit(DownloadEvent.Failed(galleryId, unreachable = false))
-            }
+            events.emit()
             return@withContext result
         }
 
@@ -173,7 +189,9 @@ class MangaDownloadWorker @AssistedInject constructor(
         if (outcome.failedPages.isEmpty()) {
             writeMeta(galleryId, detail, complete = true)
             Log.d(TAG, "gallery $galleryId complete")
-            events.emit(DownloadEvent.Completed(galleryId))
+            // Wakes the progress poller so the card stops showing this gallery as
+            // running. Nothing is announced to the user.
+            events.emit()
             Result.success()
         } else {
             Log.w(
@@ -199,25 +217,19 @@ class MangaDownloadWorker @AssistedInject constructor(
                 // retry budget on that would also squander the allowance meant for
                 // a genuine blip, and every attempt costs minutes of failing
                 // requests. The download stops here and waits to be resumed by
-                // hand, which is also the only way the user learns what happened.
+                // hand from the downloads screen.
                 Log.w(TAG, "gallery $galleryId: giving up until the server is reachable")
-                events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
+                events.emit()
                 Result.failure()
             } else {
                 // Some pages failing is worth another run: the ones that succeeded
                 // are skipped next time, so a retry only costs the stragglers.
                 //
-                // The user is only told once the retry budget is spent -- a notice
-                // per attempt would say "failed" five times for one download that
-                // eventually succeeds.
                 // `Result.Failure` is internal to WorkManager, so the decision is
                 // made on the same condition `retryOrFail` uses rather than by
                 // inspecting the returned value.
-                val outOfAttempts = runAttemptCount + 1 >= MAX_ATTEMPTS
-                if (outOfAttempts) {
-                    events.emit(DownloadEvent.Failed(galleryId, unreachable = false))
-                }
-                if (outOfAttempts) Result.failure() else Result.retry()
+                events.emit()
+                if (runAttemptCount + 1 >= MAX_ATTEMPTS) Result.failure() else Result.retry()
             }
         }
     }
@@ -357,15 +369,34 @@ class MangaDownloadWorker @AssistedInject constructor(
                                 // and the value read back is whatever the last one
                                 // left -- monotonic, never a step backwards.
                                 val done = completed.incrementAndGet()
-                                setProgress(
-                                    progressData(
-                                        galleryId = galleryId,
-                                        pageCount = totalPages,
-                                        downloadedPages = done,
-                                        title = null,
-                                        thumbnailUrl = null,
-                                    ),
-                                )
+
+                                // Rate-limited, not per page.
+                                //
+                                // `setProgress` writes to WorkManager's own
+                                // database, and the downloads screen only polls
+                                // it every 500ms -- so a write per page is both
+                                // more I/O than the reader can use and a burst on
+                                // the DB while a gallery is arriving at two
+                                // hundred pages a minute. Two pages finishing
+                                // inside one window collapse into one write, which
+                                // is exactly the resolution the ring is drawn at.
+                                //
+                                // The last page still gets through: the window is
+                                // measured from the previous write, so the count
+                                // never lags more than one window behind, and the
+                                // completion path publishes the final figure
+                                // regardless.
+                                if (shouldPublishProgress()) {
+                                    setProgress(
+                                        progressData(
+                                            galleryId = galleryId,
+                                            pageCount = totalPages,
+                                            downloadedPages = done,
+                                            title = null,
+                                            thumbnailUrl = null,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -622,6 +653,15 @@ class MangaDownloadWorker @AssistedInject constructor(
 
         /** Wait before retrying after a `429`, which asks for more patience. */
         private const val RATE_LIMIT_BACKOFF_MS = 3_000L
+
+        /**
+         * Shortest gap between two progress writes to WorkManager.
+         *
+         * Matched to the downloads screen's poll interval: writing faster produces
+         * updates that are never drawn, and every one of them is a database write
+         * while pages are still arriving.
+         */
+        private const val PROGRESS_INTERVAL_MS = 500L
 
         /**
          * Attempts before the coordinator stops retrying.
