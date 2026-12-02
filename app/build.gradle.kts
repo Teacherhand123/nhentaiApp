@@ -60,8 +60,8 @@ android {
         applicationId = "com.example.nhentai"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -74,7 +74,7 @@ android {
         // anyone who unzips it, and it would spend its owner's rate-limit budget
         // on a stranger's traffic -- see AuthInterceptor for the full reasoning.
         // Authenticated requests carry the signed-in user's own token instead.
-        buildConfigField("String", "USER_AGENT", "\"NhentaiClient/0.1.0 (android)\"")
+        buildConfigField("String", "USER_AGENT", "\"NhentaiClient/1.0.0 (android)\"")
     }
 
     // Ship only the locales the app is actually translated into.

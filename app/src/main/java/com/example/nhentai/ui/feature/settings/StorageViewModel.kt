@@ -6,7 +6,6 @@ import coil3.SingletonImageLoader
 import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.preferences.StorageLimit
 import com.example.nhentai.data.preferences.StoragePreferences
-import com.example.nhentai.data.storage.StorageQuota
 import com.example.nhentai.domain.repository.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext

@@ -38,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -205,10 +204,6 @@ private fun SearchContent(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // Whether the field has the caret. Drives the header's layout *and* its scroll
-    // behaviour: a field being typed into takes the whole row and pins the header.
-    var fieldFocused by remember { mutableStateOf(false) }
-
     // Whether the screen is in its no-results state, where the field owns the row.
     //
     // Once a search has run the header belongs to the results -- chips and a round
@@ -302,11 +297,11 @@ private fun SearchContent(
     // scrolling up brings it back, both driven by the one fraction Home uses for
     // its corner buttons so the two screens behave identically.
     //
-    // Except while the field is actually being typed into. Typing into a field that
-    // is sliding away under the keyboard is unusable -- but an idle box is exactly
-    // what the user is looking at *past* when they scroll the results, so it has to
-    // get out of the way like everything else.
-    val headerVisibility = if (editing || fieldFocused) 1f else chromeFraction
+    // Except while the query is being written. Typing into a field that is sliding
+    // away under the keyboard is unusable, and `editing` already means exactly that
+    // -- there is no separate focus flag, because a field that is in the tree is the
+    // only thing that can hold the caret.
+    val headerVisibility = if (editing) 1f else chromeFraction
 
     // The header slides by its own height plus a little, so nothing is left hanging
     // below the status bar once it is fully hidden. Same overshoot as Home's
@@ -384,9 +379,7 @@ private fun SearchContent(
                         modifier = Modifier.fillMaxWidth(),
                         // Focus modifiers go into the field itself; see the note on
                         // `fieldModifier` in SearchField.
-                        fieldModifier = Modifier
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { fieldFocused = it.isFocused },
+                        fieldModifier = Modifier.focusRequester(focusRequester),
                     )
                 } else {
                     if (showSortRow) {

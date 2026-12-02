@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -38,7 +37,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.nhentai.ui.common.PlaceholderScreen
 import com.example.nhentai.ui.common.StatusBarScrim
 import com.example.nhentai.domain.search.toSearchQuery
 import com.example.nhentai.ui.feature.detail.DetailRoute
@@ -463,23 +461,27 @@ private const val READER_PREFIX = "reader/"
  * Pushing an account sub-screen.
  *
  * A short horizontal push, matching what a stack of ordinary settings pages does
- * elsewhere in Android. It deliberately does not use the gallery's scale/fade:
- * that treatment exists to make a cover grow out of a thumbnail, which means
- * nothing here.
+ * elsewhere in Android. It deliberately does not use the gallery's scale/fade: that
+ * treatment exists to make a cover grow out of a thumbnail, which means nothing here.
+ *
+ * Plain functions rather than `AnimatedContentTransitionScope` extensions: the scope
+ * is never read, and pretending to be an extension suggests these compute from the
+ * back stack when they are fixed. `NavHost` accepts a `() -> EnterTransition` in the
+ * same slot.
  */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubEnter(): EnterTransition =
+private fun accountSubEnter(): EnterTransition =
     slideInHorizontally(
         initialOffsetX = { fullWidth -> fullWidth / 6 },
         animationSpec = tween(220, easing = NavMotion.decelerate),
     ) + fadeIn(animationSpec = tween(220))
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubExit(): ExitTransition =
+private fun accountSubExit(): ExitTransition =
     fadeOut(animationSpec = tween(160, easing = NavMotion.accelerate))
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubPopEnter(): EnterTransition =
+private fun accountSubPopEnter(): EnterTransition =
     fadeIn(animationSpec = tween(200, easing = NavMotion.decelerate))
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.accountSubPopExit(): ExitTransition =
+private fun accountSubPopExit(): ExitTransition =
     slideOutHorizontally(
         targetOffsetX = { fullWidth -> fullWidth / 6 },
         animationSpec = tween(200, easing = NavMotion.accelerate),

@@ -80,12 +80,6 @@ data class SearchUiState(
      */
     val isEmptyQuery: Boolean get() = activeQuery.isBlank()
 
-    /** A query is valid and has results to page through. */
-    val canGoFirst: Boolean get() = currentPage > 1 && !isPageLoading
-    val canGoPrevious: Boolean get() = currentPage > 1 && !isPageLoading
-    val canGoNext: Boolean get() = currentPage < totalPages && !isPageLoading
-    val canGoLast: Boolean get() = currentPage < totalPages && !isPageLoading
-
     val showEmptyResults: Boolean
         get() = hasSearched && !isLoading && !isPageLoading &&
             error == null && galleries.isEmpty() && !hasSyntaxError && !isEmptyQuery

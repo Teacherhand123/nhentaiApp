@@ -21,7 +21,6 @@ import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.ui.common.LanguageViewModel
-import com.example.nhentai.ui.common.formatBytes
 import com.example.nhentai.ui.feature.settings.account.AccountEffect
 import com.example.nhentai.ui.feature.settings.account.AccountViewModel
 import com.example.nhentai.ui.feature.settings.account.accountMessageTexts

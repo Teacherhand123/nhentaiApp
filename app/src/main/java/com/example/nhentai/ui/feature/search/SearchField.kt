@@ -1,6 +1,5 @@
 package com.example.nhentai.ui.feature.search
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -58,50 +57,27 @@ fun SearchField(
     modifier: Modifier = Modifier,
     onClear: () -> Unit,
     /**
-     * Runs the query. Bound to the keyboard's search action, and to the magnifier
-     * inside the pill when not [readOnly].
+     * Runs the query. Bound to the keyboard's search action.
      *
-     * The search field is the only way to start a search, and it does not search
-     * as you type -- so it has to offer an explicit submit, or the query would sit
-     * there unexecuted with no visible way to run it.
+     * The search field is the only way to start a search, and it does not search as
+     * you type -- so it has to offer an explicit submit, or the query would sit there
+     * unexecuted with no visible way to run it.
      */
     onSearch: () -> Unit = {},
     /**
-     * Shows the field as an entry point rather than an editor.
-     *
-     * The field on Home is a button in disguise: tapping it opens the search
-     * screen, where the actual typing happens. Letting it take focus and raise the
-     * keyboard would mean typing into a box whose results appear on another screen.
-     */
-    readOnly: Boolean = false,
-    onReadOnlyClick: () -> Unit = {},
-    /**
      * Modifiers that must land on the *text field itself*, not on the pill.
      *
-     * [focusRequester] and `onFocusChanged` only work on the node that can take
+     * A `focusRequester` and `onFocusChanged` only work on the node that can take
      * focus, which is the `BasicTextField` -- not the `Surface` wrapped around it.
-     * Applying them to [modifier] instead silently did nothing: the request was sent
-     * to a node that cannot receive focus, so the keyboard never came up and the
-     * screen never learned it had the caret.
+     * Applying them to [modifier] instead silently does nothing: the request goes to a
+     * node that cannot receive focus, so the keyboard never comes up and the screen
+     * never learns it has the caret.
      */
     fieldModifier: Modifier = Modifier,
 ) {
     val colours = searchTokenColours()
 
-    // One pill, sized by its content.
-    //
-    // An earlier version pinned the row to a 48dp minimum and then added vertical
-    // padding inside the field on top of it, so the text was laid out in a box
-    // taller than the space the pill actually reserved and the bottom of the
-    // glyphs was clipped. Letting the content decide the height removes the
-    // conflict: the pill is a circle around whatever the row ends up being.
-    val pillModifier = if (readOnly) {
-        modifier.fillMaxWidth().clickable(onClick = onReadOnlyClick)
-    } else {
-        modifier.fillMaxWidth()
-    }
-
-    FloatingPill(modifier = pillModifier) {
+    FloatingPill(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -114,79 +90,59 @@ fun SearchField(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (readOnly) {                // Plain text, not a text field.
-                //
-                // A disabled `BasicTextField` still takes focus on some OEMs and
-                // can raise the keyboard over a screen that has no results area.
-                // Rendering the placeholder as a label avoids the whole question.
-                Text(
-                    text = value.text.ifEmpty { stringResource(R.string.search_placeholder_short) },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (value.text.isEmpty()) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .weight(1f)
+                    // Vertical padding only, and modest: it sets the pill's height,
+                    // so it is the one number that decides how round the capsule
+                    // looks.
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    // Focus modifiers go here, on the node that can actually hold
+                    // the caret.
+                    .then(fieldModifier),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                keyboardOptions = KeyboardOptions(
+                    imeAction = ImeAction.Search,
+                    keyboardType = KeyboardType.Text,
+                ),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        onSearch()
+                        // Dismissing the keyboard and dropping focus happen in the
+                        // caller, keyed on the search having *actually run*. Doing
+                        // it here would close the keyboard even when the query was
+                        // rejected for being malformed -- leaving the user looking at
+                        // results that were not refreshed, with no keyboard to fix
+                        // the term in.
                     },
-                    maxLines = 1,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                )
-            } else {
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier
-                        .weight(1f)
-                        // Vertical padding only, and modest: it sets the pill's
-                        // height, so it is the one number that decides how round
-                        // the capsule looks.
-                        .padding(horizontal = 12.dp, vertical = 12.dp)
-                        // Focus modifiers go here, on the node that can actually
-                        // hold the caret.
-                        .then(fieldModifier),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    keyboardOptions = KeyboardOptions(
-                        imeAction = ImeAction.Search,
-                        keyboardType = KeyboardType.Text,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            onSearch()
-                            // Dismissing the keyboard and dropping focus happen in
-                            // the caller, keyed on the search having *actually run*.
-                            // Doing it here would close the keyboard even when the
-                            // query was rejected for being malformed -- leaving the
-                            // user looking at results that were not refreshed, with
-                            // no keyboard to fix the term in.
-                        },
-                    ),
-                    decorationBox = { inner ->
-                        if (value.text.isEmpty()) {
-                            Text(
-                                stringResource(R.string.search_placeholder),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                        inner()
-                    },
-                    visualTransformation = SearchHighlightTransformation(tokens, colours),
-                )
-            }
+                ),
+                decorationBox = { inner ->
+                    if (value.text.isEmpty()) {
+                        Text(
+                            stringResource(R.string.search_placeholder),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    inner()
+                },
+                visualTransformation = SearchHighlightTransformation(tokens, colours),
+            )
 
             // One trailing affordance, never two.
             //
-            // The clear button used to sit here while the collapsed-state close
-            // button sat just outside the pill, so a non-empty query showed two
-            // identical X marks side by side and there was no way to tell which
-            // did what. There is no collapsed state any more, and the close button
-            // is gone with it -- this is the only X in the row.
-            if (!readOnly && value.text.isNotEmpty()) {
+            // The clear button used to sit here while a collapsed-state close button
+            // sat just outside the pill, so a non-empty query showed two identical X
+            // marks side by side with no way to tell which did what. There is no
+            // collapsed state any more, and the close button went with it -- this is
+            // the only X in the row.
+            if (value.text.isNotEmpty()) {
                 IconButton(onClick = onClear) {
                     Icon(
                         Icons.Filled.Clear,
