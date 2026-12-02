@@ -15,10 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -38,6 +37,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.nhentai.ui.common.StatusBarScrim
+import com.example.nhentai.ui.component.BannerQueueState
+import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.domain.search.toSearchQuery
 import com.example.nhentai.ui.feature.detail.DetailRoute
 import com.example.nhentai.ui.feature.downloads.DownloadsRoute
@@ -82,24 +83,29 @@ fun NhentaiApp(
     // Drives the bottom bar's fade-out while scrolling the content.
     val chrome = rememberChromeVisibility()
 
+    // The one place a transient message can appear.
+    //
+    // Every notice in the app -- downloads, session expiry, favourites, settings,
+    // the reader -- is routed here rather than to a snackbar. Two reasons: the
+    // bottom of the screen already carries the page bar, the navigation bar and,
+    // on a detail screen, the floating buttons, so a snackbar was landing on
+    // controls the user was about to press; and one host is the only way the
+    // notices can share a shape and an animation rather than each screen
+    // assembling its own.
+    //
+    // Created here so it outlives every destination. A host owned by a screen
+    // would take the queue with it when that screen left, dropping anything
+    // still waiting.
+    val bannerQueue = remember { BannerQueueState() }
+
     // Shown above every destination so a session ending is reported wherever the
     // user happens to be, rather than only inside Settings.
-    val sessionSnackbarHost = remember { SnackbarHostState() }
     val sessionEventsViewModel: SessionEventViewModel = hiltViewModel()
     SessionEventHost(
         events = sessionEventsViewModel.events,
-        snackbarHostState = sessionSnackbarHost,
+        queue = bannerQueue,
     )
 
-    // Downloads are announced with a banner from the top rather than a snackbar:
-    // theirs is news the user is not waiting for, and the bottom of the screen is
-    // already occupied by the page bar, the navigation bar and, on a detail
-    // screen, the floating buttons.
-    //
-    // The host itself is rendered inside the root `Box` below, not here: a
-    // composable called at this level emits into the parent scope, which is this
-    // function's, and the banner would have been laid out behind the scaffold
-    // rather than over it.
     val downloadEventsViewModel: DownloadEventHolder = hiltViewModel()
 
     // The bottom bar is hidden on immersive destinations such as the reader.
@@ -107,6 +113,9 @@ fun NhentaiApp(
         TopLevelDestination.entries.any { it.destination.route == dest.route }
     } ?: true
 
+    // Provided above the navigation graph so every screen and every section frame
+    // reaches the same queue without a parameter threaded through all of them.
+    CompositionLocalProvider(LocalBannerQueue provides bannerQueue) {
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             // No automatic insets.
@@ -385,21 +394,11 @@ fun NhentaiApp(
         // SystemBarStyle, which several OEM skins ignore.
         StatusBarScrim(modifier = Modifier.align(Alignment.TopCenter))
 
-        // Last child, so it draws over everything including the bottom bar.
-        //
-        // Session warnings stay a snackbar: they are rare, they need a dismissal
-        // the user can reach, and nothing competes with them at the bottom because
-        // the download notices moved to the top of the screen.
-        SnackbarHost(
-            hostState = sessionSnackbarHost,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
-
-        // Above the scaffold, aligned to the top edge. Declared here rather than at
-        // the top of the function so it is a child of this `Box` -- the one place
-        // that stacks over the navigation graph.
+        // Declared here rather than at the top of the function so it is a child of
+        // this `Box` -- the one place that stacks over the navigation graph.
         DownloadEventHost(
             events = downloadEventsViewModel.events,
+            queue = bannerQueue,
             onOpenDownloads = {
                 // The completion notice offers "View", and the only sensible place
                 // to view a finished download is the tab that lists them. Switching
@@ -410,6 +409,7 @@ fun NhentaiApp(
             },
             modifier = Modifier.align(Alignment.TopCenter),
         )
+    }
     }
 }
 

@@ -22,12 +22,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -80,10 +78,10 @@ class MangaDownloadWorker @AssistedInject constructor(
         //
         // The gallery request itself goes through the app's shared client, which
         // allows 30 seconds per attempt -- right for something the user is waiting
-        // on, but it means a missing proxy costs half a minute just to discover
-        // the obvious. A quick probe against the same host with a short timeout
-        // answers that in a couple of seconds, and when it fails there is no point
-        // starting a download whose every request would fail the same way.
+        // on, but it means a dead route costs half a minute just to discover the
+        // obvious. A quick probe against the same host with a short timeout answers
+        // that in a couple of seconds, and when it fails there is no point starting
+        // a download whose every request would fail the same way.
         if (!reachability.isReachable()) {
             Log.w(TAG, "server unreachable, not starting gallery $galleryId")
             // Pages from an earlier run may already be here. Without a record they
@@ -91,9 +89,10 @@ class MangaDownloadWorker @AssistedInject constructor(
             // to finish or remove it -- so one is written from what the folder
             // alone can say.
             ensureDescribable(galleryId)
-            // Reported, not just logged. This is the *most* likely failure a user
-            // will hit -- a proxy that went away, a tunnel that dropped -- and it
-            // is the one they can fix, so silence here would be the worst case.
+            // Reported, not just logged. A route that has gone away -- the radio,
+            // the uplink, a proxy -- is the *most* likely failure a user will hit,
+            // and it is the one they can act on, so silence here would be the
+            // worst case.
             events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
             return@withContext Result.failure()
         }
@@ -102,12 +101,12 @@ class MangaDownloadWorker @AssistedInject constructor(
             Log.w(TAG, "could not load gallery $galleryId", error)
 
             // The same distinction that governs the page loop applies here, and it
-            // matters even more: this is the *first* request, so a proxy that has
-            // gone away fails it before any page is ever attempted. Retrying would
-            // cost the full 30-second API timeout on every attempt, five times
-            // over, to learn what is already known -- the server cannot be
-            // reached. Stopping here leaves the gallery queued as resumable and
-            // returns control to the user, who is the only one who can fix a proxy.
+            // matters even more: this is the *first* request, so a dead route fails
+            // it before any page is ever attempted. Retrying would cost the full
+            // 30-second API timeout on every attempt, five times over, to learn what
+            // is already known -- the server cannot be reached. Stopping here leaves
+            // the gallery queued as resumable and returns control to the user, who
+            // is the only one who can fix the connection.
             if (error.isConnectivityFailure()) {
                 Log.w(TAG, "server unreachable, not retrying gallery $galleryId")
                 ensureDescribable(galleryId)
@@ -195,7 +194,7 @@ class MangaDownloadWorker @AssistedInject constructor(
             if (outcome.unreachable) {
                 // The server could not be reached at all. Retrying would be
                 // pointless: WorkManager's network constraint only says "there is
-                // a connection", and a device behind a proxy that has gone away
+                // a connection", and a route that drops anywhere past the radio
                 // satisfies it while nothing can actually be fetched. Burning the
                 // retry budget on that would also squander the allowance meant for
                 // a genuine blip, and every attempt costs minutes of failing
@@ -278,11 +277,10 @@ class MangaDownloadWorker @AssistedInject constructor(
      *
      * # Why it can stop early
      *
-     * When the server cannot be reached at all -- typically because the device
-     * needs a proxy and the proxy is gone -- every single page fails, and without
-     * a guard the whole list is walked before anything notices. On a long gallery
-     * that is hundreds of requests, each retried three times with a backoff
-     * between, spent waiting on a route that does not exist.
+     * When the server cannot be reached at all, every single page fails, and
+     * without a guard the whole list is walked before anything notices. On a long
+     * gallery that is hundreds of requests, each retried three times with a
+     * backoff between, spent waiting on a route that does not exist.
      *
      * So consecutive failures are counted, and once [UNREACHABLE_THRESHOLD] in a
      * row have failed the rest are abandoned. The count resets on any success, so
@@ -458,9 +456,9 @@ class MangaDownloadWorker @AssistedInject constructor(
         val request = Request.Builder().url(url).build()
         // `downloadClient`, not the app's shared client: the shared one waits 30
         // seconds for a connection, which is right for an API call that the user is
-        // waiting on but wrong for a page image. A batch of pages behind a proxy
-        // that is not running would spend half an hour discovering that, whereas
-        // with a short connect timeout the whole gallery gives up in seconds.
+        // waiting on but wrong for a page image. A batch of pages on a route that
+        // has gone away would spend half an hour discovering that, whereas with a
+        // short connect timeout the whole gallery gives up in seconds.
         downloadClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
             val body = response.body
@@ -569,19 +567,31 @@ class MangaDownloadWorker @AssistedInject constructor(
         /**
          * Pages fetching at once.
          *
-         * Two rather than three: the earlier runs that produced `429`s were issuing
-         * a burst the CDN read as scraping, and the cost of being throttled -- a
-         * quarter of an hour of nothing -- dwarfs the extra half-minute a lower
-         * limit costs.
+         * Two rather than three, and there are two limits pointing the same way.
+         *
+         * The CDN: three slots on a fast connection produced `429`s -- the burst
+         * read as scraping -- and the cost of being throttled, a quarter of an hour
+         * of nothing, dwarfs the extra half-minute a lower limit costs.
+         *
+         * The pipe: every byte of this traffic crosses a proxy the app does not
+         * control. A burst a direct connection would shrug off leaves it queueing,
+         * then slow, then gone, and the pages in flight fail with it. Which of the
+         * two trips first is not visible from here and does not matter -- the limit
+         * has to satisfy whichever is stricter.
          */
         private const val MAX_CONCURRENT_PAGES = 2
 
         /**
          * Requests issued per second, averaged.
          *
-         * This, not the slot count, is what the CDN actually sees: two slots on a
-         * fast connection would still issue ten requests a second. Two per second is
-         * roughly the pace of someone paging through a gallery by hand.
+         * This, not the slot count, is the number that matters -- and it is the one
+         * value that satisfies both limits at once. Two slots on a fast connection
+         * would still issue ten requests a second, which is as true of what the
+         * proxy has to forward as of what the CDN has to answer.
+         *
+         * Two per second is roughly the pace of someone paging through a gallery by
+         * hand: slow enough not to look like scraping, and gentle enough that a
+         * modest proxy keeps up.
          */
         private const val REQUESTS_PER_SECOND = 2
 
@@ -591,6 +601,16 @@ class MangaDownloadWorker @AssistedInject constructor(
          * High enough that a handful of individually broken pages do not trip it,
          * low enough that a dead route is noticed within seconds rather than after
          * every page in the gallery has been tried and retried.
+         *
+         * This is the only mechanism that notices a route dying *mid-transfer*.
+         * WorkManager's network constraint cannot: it reports that an interface is
+         * up, which stays true when a proxy drops or an uplink goes away behind it.
+         * Without this counter a gallery would walk its whole page list, three
+         * attempts and a backoff each, before anything concluded that nothing was
+         * getting through.
+         *
+         * The count is consecutive on purpose. A route that is merely flaky
+         * succeeds often enough to reset it, and should not be abandoned.
          */
         private const val UNREACHABLE_THRESHOLD = 5
 
@@ -634,10 +654,12 @@ fun DownloadPaths.galleryBytes(galleryId: Long): Long {
 /**
  * True when a request never got an answer because the route was not there.
  *
- * These are the failures a proxy going away produces, and they are worth telling
- * apart from a bad response: a refused connection or an unresolvable host will
- * not fix itself between two attempts a second apart, so retrying wastes time that
- * the caller could spend noticing the whole server is unreachable.
+ * These are the failures a missing route produces -- no radio, no upstream, a proxy
+ * that stopped listening. The app cannot tell those apart, and the cause does not
+ * change what to do, so they are one case here. They are worth distinguishing from
+ * a *response*, though: a refused connection or an unresolvable host will not fix
+ * itself between two attempts a second apart, so retrying wastes time that the
+ * caller could spend noticing the whole server is unreachable.
  *
  * An HTTP status is *not* one of these -- the server answered, so it is reachable,
  * and a 5xx or a 429 deserves the ordinary retry with backoff.

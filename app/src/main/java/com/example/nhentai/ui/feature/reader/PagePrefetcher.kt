@@ -3,7 +3,7 @@ package com.example.nhentai.ui.feature.reader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
@@ -13,7 +13,10 @@ import coil3.request.ImageRequest
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.util.isOnWifi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 
 /**
  * Warms the disk cache for the pages just ahead of the reader.
@@ -37,6 +40,7 @@ import kotlinx.coroutines.delay
  * the side effect on the cache; decoding the bitmap here would allocate exactly
  * the memory that [CachePolicy.DISABLED] exists to avoid.
  */
+@OptIn(FlowPreview::class)
 @Composable
 fun PagePrefetcher(
     pages: List<ReaderPage>,
@@ -46,68 +50,92 @@ fun PagePrefetcher(
     val context = LocalContext.current
     val settings by preferences.settings.collectAsStateWithLifecycle(initialValue = ReaderSettings())
 
-    // Two nested effects, deliberately.
+    // Prefetch only once scrolling has settled.
     //
-    // `currentIndex` changes on every scroll frame the user is actively dragging.
-    // Keying the prefetch effect on it directly would cancel and relaunch the
-    // coroutine dozens of times per second, and -- since `enqueue` returns a
-    // disposable that was never held -- leave a pile of in-flight decodes behind
-    // each time. That grows the queue faster than it drains and is a large part
-    // of why a long scroll degrades.
+    // `currentIndex` changes on every page the user crosses, and a fast drag
+    // crosses many. Restarting the batch on each of them would cancel the batch
+    // it just started -- and since the pages are only useful *before* the user
+    // reaches them, a batch that is cancelled on the next page is a batch that
+    // never helps. On a quick scroll the prefetch would be torn down faster than
+    // it can run, which is both wasted traffic and no benefit.
     //
-    // So the index is collected into a conflated state first: the effect restarts
-    // only when scrolling settles, and any requests left over from the previous
-    // stop are disposed before the next batch starts.
-    val settledIndex by produceState(currentIndex, currentIndex) { value = currentIndex }
-
-    LaunchedEffect(settledIndex, pages, settings) {
+    // So the index is debounced: the batch restarts only after the reader has
+    // stayed on one page for [PREFETCH_DEBOUNCE_MS]. `collectLatest` then cancels
+    // whatever the previous stop had queued before starting the new batch, which
+    // is what keeps the queue from growing during a long drag.
+    //
+    // This used to be a `produceState` keyed on `currentIndex`, which looked like
+    // debouncing but was not: keying on the value meant it restarted on every
+    // change and copied the new index straight through, so the effect below ran
+    // once per page crossed.
+    LaunchedEffect(pages, settings, context) {
         if (pages.isEmpty() || settings.prefetchPageCount <= 0) return@LaunchedEffect
 
         // Respect the user's data plan: prefetching is a "nice to have" that is
         // not worth spending someone's mobile traffic on without consent.
         val onWifi = context.isOnWifi()
         if (settings.prefetchOnWifiOnly && !onWifi) {
-            android.util.Log.d("PagePrefetcher", "skipped: not on Wi-Fi (wifiOnly=${settings.prefetchOnWifiOnly}, onWifi=$onWifi)")
+            android.util.Log.d(
+                "PagePrefetcher",
+                "skipped: not on Wi-Fi (wifiOnly=${settings.prefetchOnWifiOnly}, onWifi=$onWifi)",
+            )
             return@LaunchedEffect
         }
 
         val imageLoader = SingletonImageLoader.get(context)
 
-        // Only forward. Scrolling up is rarer, and prefetching both directions
-        // doubles the wasted traffic when the user closes the reader right away.
-        val range = (settledIndex + 1)..(settledIndex + settings.prefetchPageCount)
+        snapshotFlow { currentIndex }
+            .debounce(PREFETCH_DEBOUNCE_MS)
+            .collectLatest { settledIndex ->
+                // Only forward. Scrolling up is rarer, and prefetching both
+                // directions doubles the wasted traffic when the user closes the
+                // reader right away.
+                val range = (settledIndex + 1)..(settledIndex + settings.prefetchPageCount)
 
-        android.util.Log.d(
-            "PagePrefetcher",
-            "prefetching ${range.first}..${range.last} (of ${pages.size}), onWifi=$onWifi",
-        )
-
-        val inFlight = mutableListOf<Disposable>()
-        try {
-            range.forEach { index ->
-                val page = pages.getOrNull(index) ?: return@forEach
-
-                // A downloaded page needs no warming: reading it from disk is
-                // already faster than any network fetch, and enqueueing it would
-                // only fill the cache with a copy of a file that is right there.
-                if (page.isLocal) return@forEach
-
-                inFlight += imageLoader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(page.source)
-                        // Write through to disk, keep nothing in memory.
-                        .memoryCachePolicy(CachePolicy.DISABLED)
-                        .build(),
+                android.util.Log.d(
+                    "PagePrefetcher",
+                    "prefetching ${range.first}..${range.last} (of ${pages.size}), onWifi=$onWifi",
                 )
+
+                val inFlight = mutableListOf<Disposable>()
+                try {
+                    range.forEach { index ->
+                        val page = pages.getOrNull(index) ?: return@forEach
+
+                        // A downloaded page needs no warming: reading it from disk
+                        // is already faster than any network fetch, and enqueueing
+                        // it would only fill the cache with a copy of a file that
+                        // is right there.
+                        if (page.isLocal) return@forEach
+
+                        inFlight += imageLoader.enqueue(
+                            ImageRequest.Builder(context)
+                                .data(page.source)
+                                // Write through to disk, keep nothing in memory.
+                                .memoryCachePolicy(CachePolicy.DISABLED)
+                                .build(),
+                        )
+                    }
+                    // Hold the collector open until the batch finishes, so a later
+                    // scroll can still dispose requests that have not completed.
+                    delay(PREFETCH_SETTLE_MS)
+                } finally {
+                    inFlight.forEach(Disposable::dispose)
+                }
             }
-            // Hold the effect open until the batch finishes, so a later scroll
-            // can still dispose requests that have not completed yet.
-            delay(PREFETCH_SETTLE_MS)
-        } finally {
-            inFlight.forEach(Disposable::dispose)
-        }
     }
 }
 
 /** How long a prefetch batch is allowed to run before it is abandoned. */
 private const val PREFETCH_SETTLE_MS = 2_000L
+
+/**
+ * How long the reader must stay on one page before the pages ahead are fetched.
+ *
+ * Short enough that a reader who lands on a page and pauses still gets the next
+ * ones warmed before they scroll, long enough that a continuous drag does not
+ * start and cancel a batch per page. Below about 100ms a fast scroll still
+ * slips through; above about 300ms the prefetch starts arriving later than the
+ * scroll it was meant to get ahead of.
+ */
+private const val PREFETCH_DEBOUNCE_MS = 150L

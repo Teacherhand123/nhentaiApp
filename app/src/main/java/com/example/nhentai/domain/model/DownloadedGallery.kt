@@ -69,12 +69,17 @@ data class DownloadProgress(
     /** Cover URL, so the grid can draw the card before anything has landed. */
     val thumbnailUrl: String = "",
     /**
-     * Bytes on disk so far.
+     * Always 0 for a download in progress, and that is deliberate.
      *
-     * Measured while the download runs rather than only when it finishes, so the
-     * card can show a figure that grows. Summed from the page files present, which
-     * is the same source as [downloadedPages] and therefore never disagrees with
-     * it about how far along the gallery is.
+     * A figure that grows the whole time the gallery is arriving never reads as
+     * "this is how big this is", and the page ring beside it already answers "how
+     * far along". Producing it also meant summing every page file on every poll.
+     * A size is shown once the download finishes, where it is a fact rather than a
+     * moving target, and by then it comes from the metadata file instead.
+     *
+     * The field stays because [DownloadedGallery] carries the finished figure and
+     * the grid draws both through one card shape. Do not expect it to be populated
+     * here.
      */
     val totalBytes: Long = 0,
 ) {

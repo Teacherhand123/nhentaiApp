@@ -41,12 +41,41 @@ class DownloadEvents @Inject constructor() {
     )
     val events: SharedFlow<DownloadEvent> = _events.asSharedFlow()
 
+    private val _lifecycle = MutableSharedFlow<DownloadEvent>(
+        replay = 0,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /**
+     * Fires whenever the *set* of running downloads may have changed.
+     *
+     * Separate from [events] because the two have opposite audiences. [events]
+     * exists to tell the user something; this one exists to tell the progress
+     * poller when it is worth looking again, and the poller only cares whether a
+     * download started or stopped -- not how far it has got.
+     *
+     * `extraBufferCapacity` is what makes this safe to rely on: a download queued
+     * while the downloads screen is not subscribed still wakes it, because the
+     * signal waits in the buffer instead of being dropped by a flow with no
+     * collectors.
+     *
+     * `Started` is included even though the worker has not run yet. The screen has
+     * to draw a card for a download that is queued and waiting on a network
+     * constraint, and WorkManager will not report it as running until it is.
+     */
+    val lifecycle: SharedFlow<DownloadEvent> = _lifecycle.asSharedFlow()
+
     /**
      * Non-suspending so it can be called from a worker, which has no scope to
      * spare and no reason to wait for a UI that may not exist.
      */
     fun emit(event: DownloadEvent) {
         _events.tryEmit(event)
+        // Only events that can change the set of running downloads reach the
+        // poller. Progress is the exception: it fires per page, and waking the
+        // poller on it would undo the saving this signal exists to make.
+        if (event !is DownloadEvent.Progress) _lifecycle.tryEmit(event)
     }
 }
 
@@ -60,6 +89,21 @@ sealed interface DownloadEvent {
      * ring already reports the transfer; a notice per page would be noise.
      */
     data class Started(val galleryId: Long) : DownloadEvent
+
+    /**
+     * A page landed. Internal bookkeeping, never shown to the user.
+     *
+     * It exists so that per-page progress does not have to be inferred from
+     * WorkManager by a timer. [DownloadEvents.lifecycle] filters it out, because a
+     * listener that only cares whether a download started or stopped would
+     * otherwise wake once per page for no reason.
+     *
+     * Nothing in the UI subscribes to this yet; the card reads progress from
+     * `WorkInfo` on a tick, which is accurate enough because a page takes far
+     * longer than the tick. It is emitted so that a future revision can drive the
+     * ring from here instead and drop the timer entirely.
+     */
+    data class Progress(val galleryId: Long) : DownloadEvent
 
     /** Every page is on disk. */
     data class Completed(val galleryId: Long) : DownloadEvent

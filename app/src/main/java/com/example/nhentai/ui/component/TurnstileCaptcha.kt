@@ -93,9 +93,7 @@ fun TurnstileCaptcha(
                         // loaded page a Kotlin entry point, so the origin has to
                         // stay in known territory.
                         val host = request.url.host ?: return true
-                        return !(host.endsWith("nhentai.net") ||
-                            host.endsWith("cloudflare.com") ||
-                            host.endsWith("cloudflarechallenge.com"))
+                        return ALLOWED_HOSTS.none { allowed -> host.matchesHost(allowed) }
                     }
                 }
 
@@ -196,6 +194,29 @@ private fun turnstileHtml(siteKey: String): String = """
 """.trimIndent()
 
 private const val BRIDGE_NAME = "AndroidTurnstile"
+
+/**
+ * The origins this widget is allowed to navigate to.
+ *
+ * Checked as a *label boundary* match rather than a suffix: `endsWith("nhentai.net")`
+ * also accepts `evil-nhentai.net`, which is exactly the host an attacker would
+ * register. [matchesHost] accepts the domain itself and any subdomain of it, and
+ * nothing else.
+ */
+private val ALLOWED_HOSTS = listOf(
+    "nhentai.net",
+    "cloudflare.com",
+    "cloudflarechallenge.com",
+)
+
+/**
+ * True when this host is [domain] or a subdomain of it.
+ *
+ * The leading dot is what makes the check safe: `evil-nhentai.net` ends with
+ * `nhentai.net` as a string but does not end with `.nhentai.net`, so it fails.
+ */
+private fun String.matchesHost(domain: String): Boolean =
+    equals(domain, ignoreCase = true) || endsWith(".$domain", ignoreCase = true)
 
 /** The origin the site key is registered against. */
 private const val TURNSTILE_ORIGIN = "https://nhentai.net/"

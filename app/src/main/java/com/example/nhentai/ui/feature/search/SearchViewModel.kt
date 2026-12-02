@@ -231,7 +231,6 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    private companion object
 }
 
 /**

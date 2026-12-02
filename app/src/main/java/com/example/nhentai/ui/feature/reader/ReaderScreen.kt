@@ -22,8 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,8 +56,11 @@ import coil3.request.crossfade
 import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.domain.model.GalleryPage
+import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
+import com.example.nhentai.ui.component.LocalBannerQueue
 
 /**
  * Full-screen reader.
@@ -79,16 +80,31 @@ fun ReaderRoute(
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
+
+    // The app-wide queue rather than a host inside this screen.
+    //
+    // The reader used to own a SnackbarHost parked 72dp above the bottom edge, in
+    // a Box that also holds the page indicator -- two notices competing for the
+    // same corner, and both over artwork where a translucent bar is hard to read.
+    // The shared host drops its banner in from the top instead, clear of the page
+    // indicator and of the reader's own chrome.
+    val banners = LocalBannerQueue.current
 
     // The one failure this screen can report itself. Static per composition, so
     // it follows the selected language rather than the one in force when the
     // message was created.
     val readerMessage = stringResource(R.string.reader_err_download_gone)
-    LaunchedEffect(viewModel, readerMessage) {
+    LaunchedEffect(viewModel, readerMessage, banners) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is ReaderEffect.ShowMessage -> snackbarHostState.showSnackbar(readerMessage)
+                is ReaderEffect.ShowMessage -> banners.show(
+                    BannerMessage(
+                        text = readerMessage,
+                        // The downloaded pages are gone from disk; there is
+                        // nothing here the reader can recover from by waiting.
+                        tone = BannerTone.Error,
+                    ),
+                )
             }
         }
     }
@@ -135,7 +151,6 @@ fun ReaderRoute(
         uiState.hasPages -> {
             ReaderContent(
                 state = uiState,
-                snackbarHostState = snackbarHostState,
                 onPageChanged = viewModel::onPageChanged,
                 onToggleImmersive = viewModel::toggleImmersive,
                 preferences = viewModel.preferences,
@@ -148,7 +163,6 @@ fun ReaderRoute(
 @Composable
 private fun ReaderContent(
     state: ReaderUiState,
-    snackbarHostState: SnackbarHostState,
     onPageChanged: (Int) -> Unit,
     onToggleImmersive: () -> Unit,
     preferences: ReaderPreferences,
@@ -374,12 +388,6 @@ private fun ReaderContent(
                 modifier = Modifier.padding(bottom = 24.dp),
             )
         }
-
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp),
-        )
     }
 }
 

@@ -1,11 +1,9 @@
 package com.example.nhentai.di
 
-import com.example.nhentai.data.repository.AccountRepositoryImpl
 import com.example.nhentai.data.repository.AuthRepositoryImpl
 import com.example.nhentai.data.repository.ConfigRepositoryImpl
 import com.example.nhentai.data.repository.DownloadRepositoryImpl
 import com.example.nhentai.data.repository.GalleryRepositoryImpl
-import com.example.nhentai.domain.repository.AccountRepository
 import com.example.nhentai.domain.repository.AuthRepository
 import com.example.nhentai.domain.repository.ConfigRepository
 import com.example.nhentai.domain.repository.DownloadRepository
@@ -28,10 +26,6 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindGalleryRepository(impl: GalleryRepositoryImpl): GalleryRepository
-
-    @Binds
-    @Singleton
-    abstract fun bindAccountRepository(impl: AccountRepositoryImpl): AccountRepository
 
     @Binds
     @Singleton

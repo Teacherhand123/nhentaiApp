@@ -3,7 +3,6 @@ package com.example.nhentai.ui.feature.settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,7 +20,11 @@ import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.ui.common.LanguageViewModel
+import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerTone
+import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.feature.settings.account.AccountEffect
+import com.example.nhentai.ui.feature.settings.account.AccountMessage
 import com.example.nhentai.ui.feature.settings.account.AccountViewModel
 import com.example.nhentai.ui.feature.settings.account.accountMessageTexts
 import com.example.nhentai.ui.feature.settings.components.SettingsDetailScaffold
@@ -75,27 +78,51 @@ fun SettingsSectionRoute(
 
     val scope = rememberCoroutineScope()
 
-    // Owned by the frame, not by a section body: account and storage both report
-    // through it, and a host has to sit above whatever emits into it.
-    val snackbarHostState = remember { SnackbarHostState() }
+    // The app-wide queue, not one owned by this frame. Account and storage both
+    // report through it, and so does everything else -- which is what lets a
+    // sign-out confirmation look like a download notice.
+    val banners = LocalBannerQueue.current
 
     val accountMessages = accountMessageTexts()
-    LaunchedEffect(viewModel, accountMessages) {
+    LaunchedEffect(viewModel, accountMessages, banners) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is AccountEffect.Message -> snackbarHostState.showSnackbar(
-                    accountMessages.getValue(effect.message),
+                is AccountEffect.Message -> banners.show(
+                    BannerMessage(
+                        text = accountMessages.getValue(effect.message),
+                        // Signing in and creating an account succeeded; signing
+                        // out is not a success, just something the user asked
+                        // for, so it keeps the neutral tone.
+                        tone = when (effect.message) {
+                            AccountMessage.SignedIn,
+                            AccountMessage.Created,
+                            -> BannerTone.Success
+
+                            AccountMessage.SignedOut,
+                            AccountMessage.SignedOutEverywhere,
+                            AccountMessage.DeviceSignedOut,
+                            AccountMessage.KeyRevoked,
+                            -> BannerTone.Info
+                        },
+                    ),
                 )
             }
         }
     }
 
     val storageMessages = storageMessageTexts()
-    LaunchedEffect(storageViewModel, storageMessages) {
+    LaunchedEffect(storageViewModel, storageMessages, banners) {
         storageViewModel.effects.collect { effect ->
             when (effect) {
-                is StorageEffect.ShowMessage -> snackbarHostState.showSnackbar(
-                    storageMessages.getValue(effect.message),
+                is StorageEffect.ShowMessage -> banners.show(
+                    BannerMessage(
+                        text = storageMessages.getValue(effect.message),
+                        // Freeing space worked; failing to free it did not.
+                        tone = when (effect.message) {
+                            StorageMessage.DeleteDownloadsFailed -> BannerTone.Error
+                            else -> BannerTone.Success
+                        },
+                    ),
                 )
             }
         }
@@ -113,7 +140,6 @@ fun SettingsSectionRoute(
         title = stringResource(section.labelResId),
         modifier = modifier,
         chrome = chrome,
-        snackbarHostState = snackbarHostState,
     ) {
         when (section) {
             SettingsSectionKey.ACCOUNT -> AccountSettingsSection(

@@ -32,8 +32,12 @@ import com.example.nhentai.domain.model.TagKind
 import com.example.nhentai.domain.repository.DownloadRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -235,41 +239,92 @@ class DownloadRepositoryImpl @Inject constructor(
      * knows which galleries are queued, and the coordinator has published the page
      * count, so no separate bookkeeping is needed.
      *
-     * # Why it polls
+     * # When it looks
      *
-     * Nothing notifies this object when a page file appears -- the worker writes it
-     * directly. The interval is deliberately coarse: counting files is a directory
-     * scan, and a gallery being downloaded holds no more than a few hundred, so
-     * five times a second reads as smooth without being expensive. When nothing is
-     * running the interval stretches out, and the read still happens so that a
-     * download queued from another screen shows up here.
+     * Only when something could have changed the answer, and it is told so by
+     * [DownloadEvents.lifecycle]: a download started, finished, failed or was
+     * cancelled. WorkManager cannot push any of that here -- it has no callback
+     * for "this work item changed state" -- so the signal has to come from
+     * whoever queues and finishes the work, which is this class and the worker.
+     *
+     * # Why not a timer
+     *
+     * It used to tick: 500ms while something was running, 1s when nothing was.
+     * The running case earns its interval, because the ring on the card is meant
+     * to track the transfer. The idle case never did. A tick is a
+     * `getWorkInfosByTag` query over WorkManager's own database, and it returns
+     * *every* record carrying [DOWNLOAD_TAG] -- completed and failed ones are only
+     * pruned after ninety days -- so a device with a few dozen past downloads paid
+     * for all of them, once a second, for as long as the grid was on screen and
+     * nothing was happening at all.
+     *
+     * With the signal the flow does nothing whatsoever while idle. It is not a
+     * shorter timer, it is no timer: a screen that is open with nothing running
+     * costs nothing until a download is queued, at which point [download] emits
+     * `Started` and this wakes once.
      */
-    override fun activeDownloads(): Flow<List<DownloadProgress>> = flow {
-        // The previous tick's gallery ids, so a download that is no longer running
-        // can be noticed. WorkManager cannot push that event here, and it is the
-        // one moment the saved list is guaranteed to have gained something.
-        var previouslyRunning = emptySet<Long>()
+    override fun activeDownloads(): Flow<List<DownloadProgress>> = channelFlow {
+        // Kept local to this collection rather than as a field: two collectors
+        // would otherwise share the set and each would see the other's transitions.
+        var lastRunningIds = emptySet<Long>()
 
+        // Conflated: a burst of events should collapse into one reload, and the
+        // reload always reads the current state anyway.
+        val reloads = Channel<Unit>(Channel.CONFLATED)
+
+        // The first answer has to arrive without waiting for an event: a screen
+        // that opened while a download was already running must not show an empty
+        // grid until the next page lands.
+        reloads.trySend(Unit)
+
+        launch {
+            events.lifecycle.collect { reloads.send(Unit) }
+        }
+
+        // The heartbeat runs only while something is actually transferring.
+        //
+        // It cannot simply run always and check: `hasRunningDownloads` is itself a
+        // tag query, so a fixed tick would cost the very query it exists to avoid,
+        // only to decide not to reload. Instead the ticker is started by a reload
+        // that found work in progress and cancelled by one that found none, so an
+        // idle screen issues no queries at all.
+        var heartbeat: Job? = null
+
+        // `for (ignored in reloads)` would warn about an unused binding; the
+        // channel carries no value, only the fact that a reload is due.
         while (true) {
+            reloads.receive()
             val running = runningCoordinatorIds()
             val runningIds = running.mapTo(HashSet()) { (id, _) -> id }
 
             // A gallery that has stopped running has either finished or given up;
-            // either way it now has metadata to read.
-            if (previouslyRunning.any { it !in runningIds }) {
+            // either way it now has metadata to read. This is checked here rather
+            // than by remembering the previous tick, because there are no ticks.
+            if (lastRunningIds.any { it !in runningIds }) {
                 notifyDiskChanged()
             }
-            previouslyRunning = runningIds
+            lastRunningIds = runningIds
 
-            emit(running.mapNotNull { (id, info) -> progressFor(id, info) })
+            send(running.mapNotNull { (id, info) -> progressFor(id, info) })
 
-            if (running.isEmpty()) delay(IDLE_POLL_INTERVAL_MS) else delay(POLL_INTERVAL_MS)
+            // Start or stop the ticker to match what was just found.
+            if (runningIds.isEmpty()) {
+                heartbeat?.cancel()
+                heartbeat = null
+            } else if (heartbeat?.isActive != true) {
+                heartbeat = launch {
+                    while (true) {
+                        delay(POLL_INTERVAL_MS)
+                        reloads.send(Unit)
+                    }
+                }
+            }
         }
     }
-        // Most ticks find nothing changed -- between two page downloads, or while
-        // the coordinator is still fetching the gallery's detail. Passing those
-        // through would rebuild the grid twice a second for no reason, which on a
-        // list of covers is visible as flicker.
+        // Reloads happen for every lifecycle event and every tick while something
+        // runs; most of them find the same numbers. Passing those through would
+        // rebuild the grid for no reason, which on a list of covers is visible as
+        // flicker.
         .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
 
@@ -674,11 +729,6 @@ class DownloadRepositoryImpl @Inject constructor(
          * to wait for it.
          */
         const val SIGNAL_DEBOUNCE_MS = 150L
-
-        /** Re-read interval when nothing is running, so a new download is noticed. */
-        const val IDLE_POLL_INTERVAL_MS = 1_000L
-
-
 
         fun coordinatorName(galleryId: Long) = "download-gallery-$galleryId"
 

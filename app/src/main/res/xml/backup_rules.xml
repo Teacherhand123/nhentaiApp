@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pre-Android-12 equivalent of data_extraction_rules.xml.
+
+  `android:dataExtractionRules` is only read from API 31; below that the platform
+  looks at `android:fullBackupContent` instead. This build supports API 26, so
+  without this file a device running Android 8 through 11 would fall back to the
+  default backup set and upload exactly what the newer file takes pains to
+  exclude.
+
+  The two files must stay in step. Same reasoning applies; see
+  data_extraction_rules.xml for the long version.
+-->
+<full-backup-content>
+    <!-- Credentials: DataStore lives under files/datastore/. -->
+    <exclude domain="file" path="datastore/" />
+    <!-- Downloaded galleries: too large, and freely re-fetchable. -->
+    <exclude domain="external" path="manga/" />
+</full-backup-content>

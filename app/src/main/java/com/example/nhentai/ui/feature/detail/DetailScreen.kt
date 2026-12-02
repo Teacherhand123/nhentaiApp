@@ -34,19 +34,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +62,10 @@ import com.example.nhentai.domain.model.GalleryDetail
 import com.example.nhentai.domain.model.GalleryPage
 import com.example.nhentai.domain.model.Tag
 import com.example.nhentai.ui.common.displayLabel
+import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.ErrorState
+import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.feature.detail.components.TagChip
 import com.example.nhentai.ui.navigation.shared.HeroCover
 import com.example.nhentai.ui.navigation.shared.SharedGalleryTransition
@@ -90,7 +91,6 @@ fun DetailRoute(
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
     val transition = rememberSharedGalleryTransition()
 
     // Do NOT clear the transition before popping. Clearing flips HeroCover's
@@ -102,18 +102,30 @@ fun DetailRoute(
         onDispose { transition.clear() }
     }
 
+    // The app-wide queue rather than one owned by this screen. The detail screen's
+    // own corners are spoken for -- the floating buttons sit bottom-right and the
+    // cover runs to the top -- so a notice belongs on the shared host with every
+    // other screen's.
+    val banners = LocalBannerQueue.current
+
     val detailMessages = detailMessageTexts()
-    LaunchedEffect(viewModel, detailMessages) {
+    LaunchedEffect(viewModel, detailMessages, banners) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is DetailEffect.ShowMessage -> snackbarHostState.showSnackbar(
-                    // `FromError` carries the server's own sentence rather than a
-                    // resource key; it is the case this screen has nothing more
-                    // specific to say about, so the raw message is the honest
-                    // answer. Everything else is in the map.
-                    detailMessages[effect.message]
-                        ?: (effect.message as? DetailMessage.FromError)?.error?.message
-                        .orEmpty(),
+                is DetailEffect.ShowMessage -> banners.show(
+                    BannerMessage(
+                        text = detailMessages[effect.message]
+                            // `FromError` carries the server's own sentence rather
+                            // than a resource key; it is the case this screen has
+                            // nothing more specific to say about, so the raw
+                            // message is the honest answer. Everything else is in
+                            // the map.
+                            ?: (effect.message as? DetailMessage.FromError)?.error?.message
+                                .orEmpty(),
+                        // Favouriting or downloading was refused, or the request
+                        // failed. Nothing here is a success.
+                        tone = BannerTone.Error,
+                    ),
                 )
                 is DetailEffect.OpenReader ->
                     onReaderClick(effect.galleryId, effect.page, effect.offline)
@@ -139,7 +151,6 @@ fun DetailRoute(
         // No top app bar: back is done with the system gesture, and the title is
         // already shown on the cover below the image, so repeating it here was
         // redundant.
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (uiState.detail != null) {
                 // Both actions use the same circular FloatingActionButton so the
@@ -705,9 +716,19 @@ private fun formatCount(count: Int): String = when {
     else -> count.toString()
 }
 
+/**
+ * The upload date, ordered the way the selected language orders dates.
+ *
+ * Pinned to `Locale.US` until now, which produced `2024-03-05` under every
+ * language -- an ISO timestamp rather than a date anyone reads. The locale is
+ * taken from the composition instead, so the Chinese build renders the same day
+ * the way a Chinese reader expects it.
+ */
+@Composable
 private fun formatDate(epochSeconds: Long): String {
     if (epochSeconds <= 0) return "—"
-    val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val locale = LocalConfiguration.current.locales[0]
+    val formatter = SimpleDateFormat("yyyy-MM-dd", locale)
     return formatter.format(Date(epochSeconds * 1000))
 }
 

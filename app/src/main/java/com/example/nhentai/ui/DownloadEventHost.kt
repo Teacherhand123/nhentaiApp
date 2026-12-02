@@ -2,15 +2,12 @@ package com.example.nhentai.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.example.nhentai.R
 import com.example.nhentai.data.download.DownloadEvent
 import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerQueueState
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.TopBannerHost
 import kotlinx.coroutines.flow.Flow
@@ -42,12 +39,12 @@ import kotlinx.coroutines.flow.Flow
 @Composable
 fun DownloadEventHost(
     events: Flow<DownloadEvent>,
+    /** The app-wide queue; downloads share it with every other notice. */
+    queue: BannerQueueState,
     /** Reveals the downloads tab, for the "View" action on a completion. */
     onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var banner by remember { mutableStateOf<BannerMessage?>(null) }
-
     // Resolved outside the effect: `stringResource` is a composition call, and the
     // collector below is a long-lived lambda that may fire after the language has
     // changed. Reading the values from composition means a notice raised now is
@@ -69,7 +66,12 @@ fun DownloadEventHost(
         cancelledText,
     ) {
         events.collect { event ->
-            banner = when (event) {
+            // `Progress` is filtered before it reaches here rather than being
+            // mapped to null: assigning null would *clear* any banner the user is
+            // currently reading, once per page.
+            if (event is DownloadEvent.Progress) return@collect
+
+            val message = when (event) {
                 is DownloadEvent.Started -> BannerMessage(
                     text = queuedText,
                     tone = BannerTone.Info,
@@ -95,12 +97,16 @@ fun DownloadEventHost(
                     tone = BannerTone.Info,
                 )
             }
+
+            // Queued rather than shown directly: a download can finish while a
+            // settings confirmation is still on screen, and replacing it mid-read
+            // is what the shared queue exists to prevent.
+            queue.show(message)
         }
     }
 
     TopBannerHost(
-        message = banner,
-        onDismiss = { banner = null },
+        queue = queue,
         modifier = modifier,
     )
 }

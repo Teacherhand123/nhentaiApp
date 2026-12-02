@@ -112,7 +112,19 @@ android {
             )
         }
         release {
-            isMinifyEnabled = false
+            // Tree-shaking and obfuscation together.
+            //
+            // Both used to be off, which meant every unused class -- including
+            // whole libraries added speculatively -- shipped at full size with its
+            // symbols intact. Enabling it is what makes removing a dependency
+            // actually remove bytes.
+            //
+            // `isShrinkResources` is the resource half: it drops string, drawable
+            // and xml resources that no surviving code path references. It only
+            // runs alongside minification, which is why the two are switched on
+            // together.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -132,6 +144,22 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    /**
+     * Let unit tests call into Android classes without the framework.
+     *
+     * `android.util.Log` is called from several production classes that are
+     * otherwise pure enough to test -- `PowSolver` logs how long a solve took, for
+     * instance. Without this, a unit test touching one of those throws "Method d
+     * in android.util.Log not mocked" instead of asserting anything.
+     *
+     * The stubs return `0`, `false` and `null`. Tests that need real framework
+     * behaviour still need Robolectric; this only stops an incidental log line
+     * from failing an otherwise valid test.
+     */
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     kotlin {
@@ -189,10 +217,6 @@ dependencies {
     // Navigation
     implementation(libs.androidx.navigation.compose)
 
-    // Paging
-    implementation(libs.androidx.paging.runtime)
-    implementation(libs.androidx.paging.compose)
-
     // Hilt
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
@@ -213,12 +237,6 @@ dependencies {
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
 
-    // Room
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    implementation(libs.androidx.room.paging)
-    ksp(libs.androidx.room.compiler)
-
     // Images
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
@@ -227,7 +245,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(libs.androidx.paging.common)
+    testImplementation(libs.mockk)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

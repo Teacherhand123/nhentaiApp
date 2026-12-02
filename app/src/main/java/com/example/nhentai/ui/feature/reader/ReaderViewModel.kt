@@ -225,10 +225,6 @@ class ReaderViewModel @Inject constructor(
         _uiState.update { it.copy(isImmersive = !it.isImmersive) }
     }
 
-    fun showMessage(message: String) {
-        viewModelScope.launch { _effects.send(ReaderEffect.ShowMessage) }
-    }
-
     /**
      * Saves where the reader stopped, once the screen is going away.
      *

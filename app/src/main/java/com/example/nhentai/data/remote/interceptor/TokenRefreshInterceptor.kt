@@ -45,15 +45,31 @@ internal class TokenRefreshInterceptor(
         if (request.header(RETRIED_HEADER) != null) return response
         if (!hasUserToken()) return response
 
-        // The body must be released before the connection is reused.
-        response.close()
-
+        // Try the refresh before touching the response.
+        //
+        // The original 401 is the honest answer when refreshing fails: it is what
+        // the caller asked for and what the server actually said. Replaying the
+        // request would produce the same 401 from the same dead credential, and
+        // would do it the expensive way -- the retry re-enters `RateLimitInterceptor`
+        // and spends a second slot from the same per-route budget, so a session
+        // that simply ended turns into a screen that quietly halves its own
+        // request allowance and waits out the throttle.
+        //
+        // A refresh that fails at the network level lands in the same place: the
+        // caller gets the 401 rather than a second attempt that would fail the
+        // same way after another timeout.
         val newToken = try {
             refresh()
-        } catch (e: IOException) {
-            // Refresh failed at the network level; surface the original 401.
-            return chain.proceed(request)
-        } ?: return chain.proceed(request)
+        } catch (_: IOException) {
+            null
+        }
+
+        if (newToken == null) return response
+
+        // Only now is the original response disposable. Closing it earlier left the
+        // two failure paths above returning a *closed* response's replacement while
+        // having discarded the one the server actually sent.
+        response.close()
 
         val retried = request.newBuilder()
             .header("Authorization", "User $newToken")

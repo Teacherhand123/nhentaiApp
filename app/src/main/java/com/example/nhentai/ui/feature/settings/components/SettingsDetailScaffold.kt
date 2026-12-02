@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,18 +39,8 @@ fun SettingsDetailScaffold(
     title: String,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility,
-    /**
-     * Where the sections report what a clear or a sign-out just did.
-     *
-     * Null means the frame makes its own. A caller passing one owns it, which is
-     * what lets an effect launched in the section's own scope reach a host that is
-     * not inside the scrolling content -- a host down there would be clipped by the
-     * scroll it sits in.
-     */
-    snackbarHostState: SnackbarHostState? = null,
     content: @Composable () -> Unit,
 ) {
-    val hostState = snackbarHostState ?: remember { SnackbarHostState() }
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
 
@@ -91,11 +79,9 @@ fun SettingsDetailScaffold(
             content()
         }
 
-        // Above the scroll, so a message is not clipped by it and does not move as
-        // the content underneath does.
-        SnackbarHost(
-            hostState = hostState,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        // Messages are no longer hosted here. Every notice in the app rises from a
+        // single banner host at the root, which is what lets a settings
+        // confirmation and a download notice share a shape and an animation -- a
+        // per-screen host could only ever match by coincidence.
     }
 }

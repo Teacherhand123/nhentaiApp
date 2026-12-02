@@ -24,8 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +46,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
+import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
+import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.feature.home.GalleryCard
@@ -72,7 +73,6 @@ fun FavoritesRoute(
     viewModel: FavoritesViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
     // Scroll drives the bottom bar, exactly as on Home.
@@ -118,6 +118,10 @@ fun FavoritesRoute(
         }
     }
 
+    // The app-wide queue rather than one owned by this screen: a notice about a
+    // favourite belongs to the same stream as a download finishing or a sign-out.
+    val banners = LocalBannerQueue.current
+
     val favoriteMessages = favoriteMessageTexts()
     // The rate-limited notice embeds the server's own `Retry-After`, which is only
     // known per event, so it cannot be precomputed into the map above. A context
@@ -125,18 +129,24 @@ fun FavoritesRoute(
     // Resources then resolve in the selected language.
     val configuration = LocalConfiguration.current
     val baseContext = LocalContext.current
-    LaunchedEffect(viewModel, favoriteMessages, configuration) {
+    LaunchedEffect(viewModel, favoriteMessages, configuration, banners) {
         val resources = baseContext.createConfigurationContext(configuration).resources
         viewModel.effects.collect { effect ->
             when (effect) {
-                is FavoritesEffect.ShowMessage -> snackbarHostState.showSnackbar(
-                    when (val message = effect.message) {
-                        is FavoritesMessage.RateLimited -> resources.getString(
-                            R.string.favorites_err_rate_limited,
-                            message.seconds,
-                        )
-                        else -> favoriteMessages[message].orEmpty()
-                    },
+                is FavoritesEffect.ShowMessage -> banners.show(
+                    BannerMessage(
+                        text = when (val message = effect.message) {
+                            is FavoritesMessage.RateLimited -> resources.getString(
+                                R.string.favorites_err_rate_limited,
+                                message.seconds,
+                            )
+                            else -> favoriteMessages[message].orEmpty()
+                        },
+                        // Every case here is a failure -- being rate-limited is a
+                        // refusal, not an informational notice -- so none of them
+                        // should read as something that merely happened.
+                        tone = BannerTone.Error,
+                    ),
                 )
             }
         }
@@ -152,7 +162,6 @@ fun FavoritesRoute(
         // the navigation bar twice, which is what made the bar look taller here
         // than on Home.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         FavoritesContent(
             uiState = uiState,

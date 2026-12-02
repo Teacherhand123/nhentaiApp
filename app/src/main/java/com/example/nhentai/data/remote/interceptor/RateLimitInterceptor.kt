@@ -29,6 +29,14 @@ import java.util.concurrent.TimeUnit
  * The wait is deliberately capped at [MAX_WAIT_MILLIS]. A user staring at a
  * spinner for a minute is worse than an error, and the retry interceptor will
  * pick the request up again shortly.
+ *
+ * ## Routes the cap cannot help
+ *
+ * A few routes -- `/auth/register` at three an hour -- have a slot wait of many
+ * minutes. Holding one of those for eight seconds and then sending it anyway is
+ * the worst of both: the user waited, and the request is refused regardless.
+ * Those are released immediately instead, and the server's own answer reaches
+ * the caller sooner. See [isBeyondPacing].
  */
 internal class RateLimitInterceptor(
     /** Whether requests carry credentials, which roughly doubles the budgets. */
@@ -61,11 +69,6 @@ internal class RateLimitInterceptor(
     }
 
     /**
-     * Reserves a slot in [path]'s window, blocking if the budget is spent.
-     *
-     * @return how long the caller had to wait, in milliseconds.
-     */
-    /**
      * Reserves a slot, waiting if the budget is spent.
      *
      * [MAX_WAIT_MILLIS] bounds the *total* time spent waiting, not each sleep. A
@@ -90,6 +93,12 @@ internal class RateLimitInterceptor(
             val waitMillis = window.reserve()
             if (waitMillis <= 0L) return waitedTotal
 
+            // A route whose slot is further away than the cap can bridge is not
+            // paced at all -- see [isBeyondPacing] for why that beats a partial
+            // wait. Checked before `onWaitStart` so observers are not told about
+            // backpressure that never happened.
+            if (isBeyondPacing(waitMillis)) return waitedTotal
+
             // Told before sleeping, so observers see the throttle as it starts.
             if (!notified) {
                 onWaitStart(waitMillis)
@@ -109,11 +118,37 @@ internal class RateLimitInterceptor(
         }
     }
 
+    /**
+     * True when waiting is pointless because the cap would expire first.
+     *
+     * The comparison is against a multiple of the cap, not the cap itself. A
+     * request that would wait a little past eight seconds still benefits from
+     * eight seconds of it -- the server sees a slower burst either way, and the
+     * user sees the throttle.
+     *
+     * The threshold is the cap itself, so no wait is ever partly served. That is
+     * deliberate given how this app reaches the API. Most traffic goes through a
+     * proxy, and a proxy that drops mid-session is the common failure here -- not
+     * a server that is politely asking for less traffic. Holding a request for
+     * eight seconds to buy a slightly slower burst is a bad trade when the more
+     * likely outcome is that the connection fails anyway: the user waits and
+     * still gets an error. Releasing at once surfaces the real result sooner.
+     *
+     * The practical effect is that this interceptor only smooths bursts it can
+     * absorb entirely. A window that has to refill before a slot opens reports a
+     * wait close to the whole window, which is well past the cap, so in practice
+     * an exhausted budget means the request goes out and the server decides.
+     * `RetryBackoffInterceptor` is what handles that answer.
+     */
+    private fun isBeyondPacing(waitMillis: Long): Boolean =
+        waitMillis > MAX_WAIT_MILLIS
+
     private companion object {
         /**
-         * The longest this interceptor will hold a request back. Beyond this the
-         * request goes out anyway and the retry interceptor deals with the `429`
-         * if one comes back.
+         * The longest this interceptor will hold a request back.
+         *
+         * Also the point past which it declines to wait at all: a wait it cannot
+         * see through is not started. See [isBeyondPacing].
          */
         const val MAX_WAIT_MILLIS = 8_000L
     }

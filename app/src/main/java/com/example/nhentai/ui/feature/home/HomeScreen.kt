@@ -24,8 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,12 +49,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.R
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.model.Gallery
+import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.component.RoundActionButton
 import com.example.nhentai.ui.component.RoundActionDefaults
+import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.SearchQueryDialog
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
@@ -100,7 +101,7 @@ fun HomeRoute(
     // with no meaning beyond the screen -- a rotation closing it is better than
     // restoring a dialog over a feed that has since been reloaded.
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
+
     // Survives leaving the composition.
     //
     // `rememberLazyGridState` is destroyed when this screen leaves the composition,
@@ -179,16 +180,27 @@ fun HomeRoute(
         }
     }
 
+    // The app-wide queue rather than one owned by this screen, so a notice raised
+    // here reads the same as one raised anywhere else -- and so it still shows if
+    // the user has already navigated on. Every case this screen can report is a
+    // failure, hence the error tone.
+    val banners = LocalBannerQueue.current
+
     val homeMessages = homeMessageTexts()
-    LaunchedEffect(viewModel, homeMessages) {
+    LaunchedEffect(viewModel, homeMessages, banners) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is HomeEffect.ShowMessage ->
-                    snackbarHostState.showSnackbar(homeMessages.getValue(effect.message))
+                is HomeEffect.ShowMessage -> banners.show(
+                    BannerMessage(
+                        text = homeMessages.getValue(effect.message),
+                        tone = BannerTone.Error,
+                    ),
+                )
             }
         }
     }
 
+    @Suppress("UnusedMaterial3ScaffoldPaddingParameter")
     Scaffold(
         modifier = modifier,
         // No automatic insets.
@@ -198,13 +210,11 @@ fun HomeRoute(
         // NavHost's padding. Applying the window insets here as well would count
         // the navigation bar twice.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { innerPadding ->
-        // The padding is discarded, not forgotten: its only real content is the
-        // bottom-bar height, which the NavHost in NhentaiApp already applies, and
-        // the grid reserves the pager's footprint through its own contentPadding.
-        @Suppress("UNUSED_EXPRESSION")
-        innerPadding
+    ) { _ ->
+        // The padding is discarded, not forgotten: `contentWindowInsets` above is
+        // zeroed and the padding's only real content would be the bottom-bar
+        // height, which the NavHost in NhentaiApp already applies. The grid
+        // reserves the pager's footprint through its own contentPadding.
         HomeContent(
             uiState = uiState,
             onSearchClick = { showSearchDialog = true },
@@ -494,7 +504,7 @@ private fun homeMessageTexts(): Map<HomeMessage, String> = mapOf(
     HomeMessage.RateLimited to stringResource(R.string.err_rate_limited_short),
     HomeMessage.NoConnection to stringResource(R.string.err_no_connection),
     HomeMessage.PageMissing to stringResource(R.string.err_page_missing),
-    // ErrorState above already says what went wrong in full; the snackbar only
+    // ErrorState above already says what went wrong in full; the banner only
     // repeats that something did.
     HomeMessage.Generic to stringResource(R.string.err_title_unknown),
 )

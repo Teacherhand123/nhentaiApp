@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -124,7 +125,17 @@ fun AuthFormScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator(Modifier.height(16.dp))
+                        // `size`, not `height`.
+                        //
+                        // An indicator is meant to be circular, so both dimensions
+                        // have to be pinned. Constraining only the height left the
+                        // width at its default and drew a 16dp-tall ellipse that
+                        // spun like a squashed ring -- the same mistake the submit
+                        // button used to make, and just as much a glitch.
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
                         Text(
                             stringResource(R.string.auth_preparing_verification),
                             style = MaterialTheme.typography.bodySmall,

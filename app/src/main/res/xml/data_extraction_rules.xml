@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Which of this app's files may leave the device.
+
+  Two reasons to be explicit rather than leave the defaults in place.
+
+  == The tokens ==
+
+  DataStore writes to `files/datastore/auth_tokens.preferences_pb` and holds the
+  access and refresh tokens as plain strings. It is not encrypted at rest, see
+  AuthTokenStore for that trade-off, so anything that can read the app's files
+  can read the account. Cloud backup and device transfer are two things that
+  can, and neither is a feature anyone asked for: restoring a session onto a new
+  phone does not sign the user in, it hands them a credential that may already
+  have been revoked, and the app then renders a signed-in state it cannot
+  substantiate.
+
+  The whole `datastore/` directory is excluded rather than that one file,
+  because the file name is derived from the DataStore name and would silently
+  stop matching if it were ever renamed.
+
+  == The downloads ==
+
+  `external/manga/` runs to gigabytes. It is not part of the app's private data,
+  cannot be restored onto a device that lacks the space, and the user chose to
+  download it onto *this* phone. Backing it up would spend their quota to
+  restore files they can re-fetch.
+
+  Note that Coil's image cache needs no entry: it lives in `cache/`, which the
+  platform never backs up.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Credentials. See the note above: DataStore lives under files/. -->
+        <exclude domain="file" path="datastore/" />
+        <!-- Downloaded galleries: too large, and freely re-fetchable. -->
+        <exclude domain="external" path="manga/" />
+    </cloud-backup>
+
+    <!--
+      Device-to-device transfer gets the same treatment. The tokens must not
+      travel, for the reason above; the downloads would fill the new device
+      without being asked to.
+
+      Settings (theme, language, reading progress, feed filter) are deliberately
+      not excluded. They are the one thing worth carrying over, and none of them
+      identifies the user.
+    -->
+    <device-transfer>
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="external" path="manga/" />
+    </device-transfer>
+</data-extraction-rules>

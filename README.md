@@ -21,8 +21,9 @@ Browsing, filtering and offline reading are complete:
 - **Settings** — a list of sections, each on its own screen: accent colour, light/dark,
   storage limit, cache management, and a **UI language switch** between English and
   Chinese.
-- **In-app notifications** — a download starting, finishing, failing or being
-  cancelled is announced by a banner that drops in from the top of the screen.
+- **In-app notifications** — every transient message in the app, from a download
+  finishing to a sign-out confirmation, is announced by the same capsule banner
+  dropping in from the top of the screen.
 
 Bottom bar order is Home → Favourites → Downloads → Settings.
 
@@ -72,6 +73,23 @@ build can upgrade an installed copy, and committing it would let anyone else sig
 this app. Without these properties `assembleRelease` still succeeds — it just produces
 an unsigned APK.
 
+### Credentials are excluded from backup
+
+`res/xml/data_extraction_rules.xml` (API 31+) and `res/xml/backup_rules.xml` (API
+26–30) exclude the DataStore directory from cloud backup and device transfer. Both
+files are needed: the platform only reads `dataExtractionRules` from Android 12, and
+this app supports Android 8.
+
+The tokens are stored unencrypted — see `AuthTokenStore` for that trade-off — so
+anything that can read the app's files can read the account. Backup is one of the
+things that can, and restoring a session onto a new phone is not a feature worth
+having: it hands the app a credential that may already have been revoked, and it then
+renders a signed-in state it cannot substantiate. The downloads directory is excluded
+for a different reason — it runs to gigabytes and is freely re-fetchable.
+
+Settings are deliberately left in the backup. They are the one thing worth carrying
+across a device, and none of them identifies the user.
+
 ---
 
 ## Build
@@ -79,7 +97,7 @@ an unsigned APK.
 ```bash
 ./gradlew assembleDebug          # debug build
 ./gradlew assembleRelease        # signed release build
-./gradlew testDebugUnitTest      # 89 unit tests
+./gradlew testDebugUnitTest      # 136 unit tests
 ```
 
 ---
@@ -97,6 +115,23 @@ di/         Hilt modules
 Single-activity Compose app. `ViewModel` + `StateFlow` per screen, Hilt for wiring,
 Coil 3 for images, Retrofit + kotlinx.serialization for the API, WorkManager for
 downloads, Preferences DataStore for anything that has to survive a restart.
+
+There is no database. Persistent state is either files on disk (the downloads) or a
+Preferences DataStore (settings, reading progress, tokens), and the only queries ever
+made are single-key lookups — a table with a schema to migrate would earn nothing.
+Lists are paged explicitly rather than through Paging 3, because the API is offset-paged
+and an endless scroll would shift the window between requests and repeat entries.
+
+### Release builds are minified
+
+`release` runs R8 with resource shrinking: the APK is ~2 MB against ~22 MB unshrunk.
+That matters for more than size — it is what lets a removed dependency actually leave
+the package. `proguard-rules.pro` carries the keeps the reflective paths need
+(Retrofit's interfaces, `@Serializable` companions, WorkManager's workers, and the
+`@JavascriptInterface` methods the Turnstile bridge exposes to the page).
+
+`testOptions.unitTests.isReturnDefaultValues` is on so a unit test touching a class
+that logs does not fail on an unmocked `android.util.Log`.
 
 ---
 
@@ -170,14 +205,31 @@ The v2 API meters each endpoint separately, and the anonymous budgets are small 
 that an ordinary screen can exhaust one without noticing. Two behaviours are
 load-bearing:
 
-- **Per-endpoint rate limiting** (`RateLimitInterceptor` + `RateLimitRegistry`).
-  Requests are paced client-side against a table of per-route budgets, so a burst of
-  taps never turns into a `429` the user cannot explain. Budgets roughly double once a
-  user token is present.
+- **Per-endpoint budgets** (`RateLimitRegistry`). A table of per-route allowances —
+  `/search` is 10/min anonymously, `/galleries/popular` is 8/min, registration is
+  3/hour. Budgets roughly double once a user token is present.
 - **Retry with backoff** (`RetryBackoffInterceptor`). `429`s are retried after the delay
   the server asked for via `Retry-After`; `5xx` and dropped connections back off
   exponentially with jitter. Only idempotent methods are retried — replaying a `POST`
   could post a comment twice.
+
+### The client does not sit on an exhausted budget
+
+`RateLimitInterceptor` waits for a slot only when the wait fits inside its eight-second
+ceiling. A budget that has run dry reports a slot close to a whole window away — tens of
+seconds — so in practice the request is released at once and the server decides.
+
+That is deliberate, and it is the opposite of what "rate limiting" usually implies.
+Most traffic here goes through a proxy, and a proxy that drops mid-session is the
+ordinary failure. Holding a request for eight seconds to buy a slightly slower burst is
+a bad bargain when the more likely outcome is that the connection fails anyway: the user
+waits *and* gets an error. Sending immediately surfaces the real result sooner, and
+`RetryBackoffInterceptor` handles whatever comes back.
+
+The interceptor still smooths the cases it can absorb entirely — a burst of taps against
+a budget with room left never reaches the server as a burst — and it is what feeds the
+`RateLimitSnapshot` the UI reads. It simply declines to make a user wait for a wait it
+cannot see through.
 
 Other invariants:
 
@@ -289,7 +341,7 @@ keeps the top level short enough to read at a glance; the alternative was one lo
 scroll where the thing being looked for was always somewhere off the bottom.
 
 All four sections are one composable switched on a `SettingsSectionKey`, not four
-files: they share the entire frame — heading, scroll behaviour, snackbar — and only the
+files: they share the entire frame — heading, scroll behaviour, notices — and only the
 body differs.
 
 The list row for storage reads the **cap**, not the current usage. Usage belongs on the
@@ -306,12 +358,76 @@ file in place, so the two are not duplicates of one another.
 
 ---
 
+## Notices
+
+There is one place a transient message can appear, and it is the top of the screen.
+
+### Why a banner and not a snackbar
+
+A snackbar sits at the bottom, where this app puts the page bar, the bottom navigation,
+and — on a detail screen — the floating buttons. It was landing on controls the user
+was about to press. It also meant each screen assembled its own: a download notice slid
+down from the top as a capsule while a sign-out confirmation slid up from the bottom as
+a rounded rectangle, and nothing but coincidence kept them alike.
+
+So `TopBannerHost` is now the only host, mounted once above the navigation graph in
+`NhentaiApp`. Every message — downloads, an expired session, favourites, settings, the
+reader — goes through it.
+
+### One shape
+
+The banner is a capsule (`CircleShape`, which clamps to half the smaller dimension, so
+it stays a capsule at any content height rather than only when the row happens to be
+tall enough). Three tones decide the colours:
+
+| Tone | Used for | Container |
+| --- | --- | --- |
+| `Success` | sign-in, registration, cache cleared, download finished | accent container |
+| `Info` | sign-out, download cancelled, ordinary confirmations | accent container |
+| `Error` | network failure, rate limit, anything that did not work | error container |
+
+`Error` is deliberately the fixed red rather than the user's accent: an error tinted
+with the accent stops reading as an error, which is the same reason the theme pins its
+error role.
+
+### One queue
+
+`BannerQueueState` holds the queue and is reached through `LocalBannerQueue`, a
+composition local provided above the navigation graph. Two speakers can therefore fire
+at once without either being lost or overwriting the other mid-read — a download can
+finish while a settings confirmation is still on screen.
+
+The local has no default value, on purpose. A screen that emitted into a queue of its
+own would be shown by a host that does not exist and would fail silently, which is the
+class of bug this consolidation was meant to remove; an error at composition time is
+better than a notice nobody sees.
+
+`show` is suspending and returns when the banner leaves the screen, matching
+`SnackbarHostState.showSnackbar`. That is what let the migration be a change of
+plumbing rather than of behaviour: every call site's `LaunchedEffect` kept its shape.
+
+---
+
 ## Tests
 
-`./gradlew testDebugUnitTest` — 89 tests covering DTO parsing, URL assembly, the
-rate-limit registry, the retry policy, search-query parsing and the reading-progress
-rule. The interceptor tests run against a `MockWebServer` and assert on real behaviour
-— what was sent, how many times, how long it waited — rather than on internal state.
+`./gradlew testDebugUnitTest` — 136 tests.
+
+| Area | What is pinned |
+| --- | --- |
+| DTOs, URLs, serialisation | field mapping, CDN host resolution, the doubled-extension workaround |
+| Search syntax | the whole grammar, including quoted values and malformed terms |
+| Rate limiting | which waits are served and which are released, per-route budgets |
+| Token refresh | that a failed refresh does **not** replay the request |
+| Proof of work | leading-zero-bit boundaries, and a solved nonce re-verifying |
+| Reading progress | what counts as a position worth remembering |
+| Downloads | local paging arithmetic, resumable vs complete |
+| Detail screen | the sign-in state follows the repository as it changes |
+
+The HTTP tests run against a `MockWebServer` and assert on real behaviour — what was
+sent, how many times, how long it waited — rather than on internal state. The view model
+tests use `kotlinx-coroutines-test` with a `StandardTestDispatcher`, chosen over an
+unconfined one precisely because the behaviours worth pinning are about ordering and
+cancellation, which an eager dispatcher hides.
 
 ---
 

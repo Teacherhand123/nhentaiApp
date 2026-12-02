@@ -6,7 +6,6 @@ import androidx.work.WorkManager
 import com.example.nhentai.data.repository.AuthRepositoryImpl
 import com.example.nhentai.data.storage.QuotaCheck
 import com.example.nhentai.data.storage.StorageQuota
-import com.example.nhentai.domain.repository.AccountRepository
 import com.example.nhentai.domain.repository.AuthRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +26,6 @@ import javax.inject.Singleton
 @Singleton
 class AppStartup @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val accountRepository: AccountRepository,
     private val authRepository: AuthRepository,
     private val authRepositoryImpl: AuthRepositoryImpl,
     private val storageQuota: StorageQuota,
@@ -45,13 +43,6 @@ class AppStartup @Inject constructor(
             //    to Expired; a network failure is ignored, because being offline is
             //    not evidence of anything and must not sign the user out.
             authRepositoryImpl.refreshUser()
-
-            // 3. Validate the build's API key, for builds that ship one.
-            //    Failure is non-fatal -- browsing works anonymously, so a bad key
-            //    only removes write actions.
-            if (!accountRepository.checked.value) {
-                accountRepository.refresh()
-            }
         }
 
         // Enforce the storage limit once per launch.

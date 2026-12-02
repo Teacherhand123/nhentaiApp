@@ -66,48 +66,37 @@ class RateLimitInterceptorTest {
     }
 
     @Test
-    fun `exceeding the budget blocks instead of sending`() {
-        // /galleries/popular allows 8/min. Fire 9 at once; the 9th must wait.
+    fun `an exhausted budget is released rather than waited out`() {
+        // /galleries/popular allows 8/min. The ninth call's slot is most of a
+        // window away, which is past the ceiling the interceptor will sit
+        // through, so it is sent immediately and the server gets to answer.
+        //
+        // This used to assert the opposite -- that the ninth call blocked and
+        // reported a throttle. That behaviour cost the user eight seconds before
+        // an error they were going to get anyway, which is a bad trade on a
+        // network where a dropped proxy, not a polite 429, is the usual failure.
+        // See RateLimitInterceptor.isBeyondPacing.
         repeat(12) { server.enqueue(MockResponse().setResponseCode(200)) }
         var throttledCount = 0
-        var throttledPath: String? = null
-        val latch = CountDownLatch(1)
 
-        val client = client(
-            onThrottled = { path, _ ->
-                throttledCount++
-                throttledPath = path
-                latch.countDown()
-            },
-        )
+        val client = client(onThrottled = { _, _ -> throttledCount++ })
 
         repeat(8) { client.newCall(request("/api/v2/galleries/popular")).execute().close() }
 
-        // The 9th call has to wait for the window to free a slot. It is fired on
-        // another thread so the assertion below can observe the throttle notice.
-        val executor = Executors.newSingleThreadExecutor()
-        try {
-            val future = executor.submit {
-                client.newCall(request("/api/v2/galleries/popular")).execute().use { }
-            }
+        val start = System.nanoTime()
+        client.newCall(request("/api/v2/galleries/popular")).execute().close()
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
 
-            // The callback fires before the wait begins, so this completes
-            // immediately even though the call itself is still blocked.
-            val throttled = latch.await(3, TimeUnit.SECONDS)
-            assertTrue("9th call should hit the throttle", throttled)
-            assertEquals(1, throttledCount)
-            assertEquals(
-                "throttle must be reported for the popular route",
-                "/api/v2/galleries/popular",
-                throttledPath,
-            )
-
-            // It eventually goes through once a slot frees up. The wait is
-            // bounded by the interceptor's own cap, so give it room.
-            future.get(30, TimeUnit.SECONDS)
-        } finally {
-            executor.shutdownNow()
-        }
+        assertTrue(
+            "the ninth call must not be held back, took ${elapsedMs}ms",
+            elapsedMs < 1_000,
+        )
+        assertEquals(
+            "no throttle may be reported for a wait that was never started",
+            0,
+            throttledCount,
+        )
+        assertEquals(9, server.requestCount)
     }
 
     @Test

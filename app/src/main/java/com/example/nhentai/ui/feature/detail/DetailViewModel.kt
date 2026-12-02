@@ -10,9 +10,10 @@ import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.model.GalleryDetail
 import com.example.nhentai.domain.model.GalleryPage
+import com.example.nhentai.domain.model.AuthState
 import com.example.nhentai.domain.model.Tag
 import com.example.nhentai.domain.model.TagKind
-import com.example.nhentai.domain.repository.AccountRepository
+import com.example.nhentai.domain.repository.AuthRepository
 import com.example.nhentai.domain.repository.DownloadRepository
 import com.example.nhentai.domain.repository.GalleryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -39,7 +40,7 @@ import javax.inject.Inject
 @HiltViewModel
 class DetailViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
-    private val accountRepository: AccountRepository,
+    private val authRepository: AuthRepository,
     private val downloadRepository: DownloadRepository,
     private val downloadMetaStore: DownloadMetaStore,
     private val downloadPaths: DownloadPaths,
@@ -65,6 +66,21 @@ class DetailViewModel @Inject constructor(
     val effects: Flow<DetailEffect> = _effects.receiveAsFlow()
 
     init {
+        // Mirror the sign-in state for as long as this screen lives.
+        //
+        // Read as a flow rather than once in `load()`. A one-shot read races
+        // every way the state can change while the screen is open -- the user
+        // signing out from Settings, a session expiring mid-browse -- and the
+        // favourite button would keep acting on a value that stopped being true
+        // the moment the screen opened. `AuthRepository.authState` is the single
+        // source of truth for "is there a usable credential"; nothing else may
+        // keep a second copy of that answer.
+        viewModelScope.launch {
+            authRepository.authState.collect { state ->
+                _uiState.update { it.copy(isSignedIn = state is AuthState.SignedIn) }
+            }
+        }
+
         load()
     }
 
@@ -73,7 +89,6 @@ class DetailViewModel @Inject constructor(
             it.copy(
                 isLoading = true,
                 error = null,
-                isSignedIn = accountRepository.isSignedIn(),
             )
         }
 
@@ -244,7 +259,7 @@ class DetailViewModel @Inject constructor(
         val state = _uiState.value
         if (state.isFavoriteUpdating || state.detail == null) return
 
-        if (!accountRepository.isSignedIn()) {
+        if (!authRepository.isSignedIn()) {
             viewModelScope.launch {
                 _effects.send(DetailEffect.ShowMessage(DetailMessage.SignInRequired))
             }

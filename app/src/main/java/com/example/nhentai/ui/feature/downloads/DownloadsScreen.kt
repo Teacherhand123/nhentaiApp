@@ -30,8 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,7 +55,10 @@ import kotlinx.coroutines.launch
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.common.formatBytes
+import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
+import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.feature.home.CardOverlayPill
@@ -85,7 +86,6 @@ fun DownloadsRoute(
     viewModel: DownloadsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
     // Scroll drives the bottom bar, exactly as on Home and Favourites.
@@ -131,12 +131,23 @@ fun DownloadsRoute(
         }
     }
 
+    // The app-wide queue rather than one owned by this screen, so a failed delete
+    // looks exactly like a failed download reported from anywhere else, and shows
+    // even if the user has already left this tab.
+    val banners = LocalBannerQueue.current
+
     val downloadMessages = downloadsMessageTexts()
-    LaunchedEffect(viewModel, downloadMessages) {
+    LaunchedEffect(viewModel, downloadMessages, banners) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is DownloadsEffect.ShowMessage ->
-                    snackbarHostState.showSnackbar(downloadMessages.getValue(effect.message))
+                is DownloadsEffect.ShowMessage -> banners.show(
+                    BannerMessage(
+                        text = downloadMessages.getValue(effect.message),
+                        // Cancelling, resuming and deleting all failed to happen;
+                        // that is the only thing this screen ever reports.
+                        tone = BannerTone.Error,
+                    ),
+                )
             }
         }
     }
@@ -147,7 +158,6 @@ fun DownloadsRoute(
         // Scaffold already reserves the bottom bar, and applying the insets twice
         // made the bar look taller here than on Home.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         DownloadsContent(
             uiState = uiState,
