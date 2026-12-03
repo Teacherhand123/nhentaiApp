@@ -83,6 +83,8 @@
     <string name="detail_cd_unfavorite">Remove from favorites</string>
     <string name="detail_switch_language">Tap to switch language</string>
     <string name="detail_section_pages">Pages</string>
+    <!-- %1$d is the preview cap; the gallery's own page count is above -->
+    <string name="detail_preview_limit">Only the first %1$d pages are previewed</string>
     <string name="detail_meta_pages">Pages</string>
     <string name="detail_meta_favorites">Favorites</string>
     <string name="detail_meta_uploaded">Uploaded</string>

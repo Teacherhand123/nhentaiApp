@@ -440,11 +440,22 @@ private fun CoverSection(
  * is a local file read with no network wait, and the strip composes only what is
  * on screen.
  *
- * Sizing: each cell is a fixed [PREVIEW_HEIGHT] tall and takes its width from the
- * page's own aspect ratio, so portrait and spread pages both look right and the
- * strip never leaves gaps. Decoding is capped at [PREVIEW_DECODE_PX] for the same
- * reason the grid cards cap theirs -- the source thumbnails are small, and asking
- * for more only allocates pixels that do not exist.
+ * # Only the first [PREVIEW_LIMIT] pages
+ *
+ * The strip is a preview, not a contact sheet. It used to draw every page in the
+ * gallery, which for a long one meant one thumbnail request per page queued on
+ * entry, all competing with the cover the user was actually waiting for. Two dozen
+ * is more than anyone swipes through before opening the gallery, and the header
+ * keeps showing the real page count so nothing is hidden -- the number above the
+ * strip describes the gallery, not the cells below it.
+ *
+ * # Sizing
+ *
+ * Each cell is a fixed [PREVIEW_HEIGHT] tall and takes its width from the page's
+ * own aspect ratio, so portrait and spread pages both look right and the strip
+ * never leaves gaps. Decoding is capped at [PREVIEW_DECODE_PX] for the same reason
+ * the grid cards cap theirs -- the source thumbnails are small, and asking for more
+ * only allocates pixels that do not exist.
  */
 @Composable
 private fun PreviewSection(
@@ -466,6 +477,8 @@ private fun PreviewSection(
                 modifier = Modifier.weight(1f),
             )
             Text(
+                // The gallery's own page count, not the number of cells below:
+                // a 180-page gallery shows 24 thumbnails and must still say 180.
                 text = pages.size.toString(),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -476,7 +489,20 @@ private fun PreviewSection(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items = pages, key = { page -> page.number }) { page ->
+            // Only the first [PREVIEW_LIMIT] pages are drawn.
+            //
+            // The strip is a preview, not a contact sheet: past a couple of dozen
+            // cells it is wider than anyone will swipe, and every one of them is an
+            // image decode measured against the detail screen's whole scroll cost.
+            // A 200-page gallery would otherwise queue 200 thumbnail requests on
+            // entry, competing with the cover the user is actually looking at.
+            //
+            // Nothing is lost by stopping: the reader is one tap away and the page
+            // counter in the header still carries the real total.
+            items(
+                items = pages.take(PREVIEW_LIMIT),
+                key = { page -> page.number },
+            ) { page ->
                 PageThumbnail(
                     page = page,
                     // The file wins whenever there is one: this strip and the
@@ -486,6 +512,22 @@ private fun PreviewSection(
                     onClick = { onPageClick(page) },
                 )
             }
+        }
+
+        // Says why the strip stops, and only when it actually did.
+        //
+        // Without this the row simply ends, which reads as the gallery having
+        // fewer pages than the count in the header claims -- the two numbers look
+        // like they disagree. The note is shown only for galleries longer than the
+        // cap: "only the first 24 pages are previewed" under a 9-page gallery would
+        // invent a limitation that is not in effect.
+        if (pages.size > PREVIEW_LIMIT) {
+            Text(
+                text = stringResource(R.string.detail_preview_limit, PREVIEW_LIMIT),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
         }
     }
 }
@@ -537,11 +579,36 @@ private fun PageThumbnail(
     }
 }
 
-/** Height of a preview cell; the strip's height therefore never shifts. */
-private val PREVIEW_HEIGHT = 96.dp
+/**
+ * How many pages the strip draws.
+ *
+ * Two dozen fits roughly one screen-and-a-half of swiping at [PREVIEW_HEIGHT],
+ * which is as far as anyone previews before opening the gallery. The cap exists
+ * because the cost is per-cell and paid on entry: each cell is an image decode, and
+ * a long gallery would otherwise request one per page before the cover had even
+ * settled.
+ */
+private const val PREVIEW_LIMIT = 24
 
-/** Decode bound for preview thumbnails, matching the grid cards' reasoning. */
-private const val PREVIEW_DECODE_PX = 320
+/**
+ * Height of a preview cell; the strip's height therefore never shifts.
+ *
+ * At 150dp a portrait page is about 106dp wide, so two and a half cells share a
+ * phone screen -- large enough to recognise a page, which is the only thing this
+ * strip is for. It was 96dp, where a cell was too small to tell one page from the
+ * next and the strip read as a row of coloured slivers.
+ */
+private val PREVIEW_HEIGHT = 150.dp
+
+/**
+ * Decode bound for preview thumbnails, matching the grid cards' reasoning.
+ *
+ * Raised with the cell height: a 150dp cell on a 3x display is ~450px, and asking
+ * Coil for less than that would upscale a bitmap that was correctly downsampled
+ * for the old 96dp cell. The bound is the widest a cell gets -- a spread page --
+ * so a portrait page still decodes at the same size it draws.
+ */
+private const val PREVIEW_DECODE_PX = 480
 
 @Composable
 private fun MetadataRow(detail: GalleryDetail) {
