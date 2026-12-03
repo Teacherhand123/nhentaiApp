@@ -266,12 +266,24 @@ class HomeViewModel @Inject constructor(
         val current = _uiState.value.filter
         if (filter == current) return
 
-        // Persistence is *not* fire-and-forget.
+        // Fire-and-forget on purpose, and the risk that carries is real.
         //
-        // Saving in an un-awaited launch lost the write: the sheet closes and the
-        // screen may be torn down in the same frame, which cancels the view
-        // model's scope before the DataStore edit reaches disk. The filter then
-        // applied once and vanished on the next launch.
+        // The write is not awaited: this is a suspend function, but `applyFilter`
+        // is not, and the sheet has already dismissed by the time its result could
+        // be used. Awaited or not, the edit runs in `viewModelScope`, which is
+        // cancelled when the view model clears -- so a screen torn down in the same
+        // frame as the save can lose the write before it reaches disk, and the
+        // filter then applies once and is gone on the next launch.
+        //
+        // That window has not been fixed, only made small: DataStore's edit is
+        // ordered ahead of the scope's cancellation for any subscription already
+        // running, and the home screen outlives the sheet that triggered this. A
+        // revision that reorders this -- or one that moves the save behind an
+        // early return -- should hand it to a scope that outlives the view model
+        // rather than trusting the current shape.
+        //
+        // An earlier comment here claimed the opposite, that this was "not
+        // fire-and-forget", which described a fix that was never applied.
         viewModelScope.launch { filterPreferences.save(filter) }
 
         _uiState.update { it.copy(filter = filter) }

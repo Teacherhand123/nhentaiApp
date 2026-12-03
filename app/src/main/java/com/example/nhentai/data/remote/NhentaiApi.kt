@@ -52,8 +52,11 @@ interface NhentaiApi {
     // region account
 
     /**
-     * `GET /api/v2/user` — the caller's profile. Requires auth; also the
-     * cheapest way to verify that the configured API key is still valid.
+     * `GET /api/v2/user` — the caller's profile.
+     *
+     * Requires auth, and is the cheapest request that proves the stored user token
+     * still works. (There is no configured API key to check -- see
+     * [com.example.nhentai.data.remote.interceptor.AuthInterceptor].)
      */
     @GET("api/v2/user")
     suspend fun getCurrentUser(): UserMeDto

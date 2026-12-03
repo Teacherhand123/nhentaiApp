@@ -1,7 +1,6 @@
 package com.example.nhentai.data.mapper
 
 import com.example.nhentai.data.remote.ImageUrlBuilder
-import com.example.nhentai.data.remote.dto.AnnouncementDto
 import com.example.nhentai.data.remote.dto.CommentDto
 import com.example.nhentai.data.remote.dto.ConfigDto
 import com.example.nhentai.data.remote.dto.GalleryDetailDto
@@ -9,8 +8,6 @@ import com.example.nhentai.data.remote.dto.GalleryListItemDto
 import com.example.nhentai.data.remote.dto.PageInfoDto
 import com.example.nhentai.data.remote.dto.PaginatedResponseDto
 import com.example.nhentai.data.remote.dto.TagDto
-import com.example.nhentai.domain.model.Announcement
-import com.example.nhentai.domain.model.AnnouncementLink
 import com.example.nhentai.domain.model.CdnConfig
 import com.example.nhentai.domain.model.Comment
 import com.example.nhentai.domain.model.Gallery
@@ -30,11 +27,6 @@ import com.example.nhentai.domain.model.TagKind
 fun ConfigDto.toDomain(): CdnConfig = CdnConfig(
     imageServers = imageServers,
     thumbServers = thumbServers,
-)
-
-fun AnnouncementDto.toDomain(): Announcement = Announcement(
-    message = message,
-    links = links.map { AnnouncementLink(text = it.text, url = it.url) },
 )
 
 fun GalleryListItemDto.toDomain(images: ImageUrlBuilder): Gallery = Gallery(

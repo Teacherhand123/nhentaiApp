@@ -27,17 +27,6 @@ data class CdnConfig(
     }
 }
 
-/** Site-wide announcement shown on the home screen, when the server provides one. */
-data class Announcement(
-    val message: String,
-    val links: List<AnnouncementLink>,
-)
-
-data class AnnouncementLink(
-    val text: String,
-    val url: String,
-)
-
 /** Result of a paginated query, in domain terms. */
 data class Paged<T>(
     val items: List<T>,

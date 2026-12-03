@@ -76,8 +76,19 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  * thing. The differences are where the list comes from (the filesystem, not an
  * endpoint) and that a card may be a download still in progress.
  *
- * No page bar. Everything here is local and bounded by what the user chose to
- * keep, so splitting it into server-style pages would add chrome for nothing.
+ * It does have a page bar, and does page the list -- locally. An earlier note here
+ * claimed the opposite, that a page bar over local data "would add chrome for
+ * nothing", and the code has never agreed with it: the library is sliced in memory
+ * by `DownloadsViewModel` and drawn through the same [PageBar] the server-backed
+ * screens use, with `isLoading = false` because a page change is one slice of a
+ * list already in hand.
+ *
+ * What the local paging is for is not the request -- there is none -- but a
+ * collection that grows without bound: a few hundred saved galleries are tens of
+ * thousands of pixels of grid, and composing all of it to scroll past the first
+ * row is work nobody asked for. Slicing it also gives the screen the same
+ * "where am I in this list" affordance as Home and Favourites, which is why the
+ * bar is shared rather than dropped.
  */
 @Composable
 fun DownloadsRoute(

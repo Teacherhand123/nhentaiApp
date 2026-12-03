@@ -7,7 +7,6 @@ import com.example.nhentai.data.remote.NhentaiApi
 import com.example.nhentai.data.remote.UpdateApi
 import com.example.nhentai.data.remote.interceptor.AuthInterceptor
 import com.example.nhentai.data.remote.interceptor.RateLimitInterceptor
-import com.example.nhentai.data.remote.interceptor.RateLimitSnapshot
 import com.example.nhentai.data.remote.interceptor.RetryBackoffInterceptor
 import com.example.nhentai.data.remote.interceptor.TokenRefreshInterceptor
 import com.example.nhentai.data.repository.AuthRepositoryImpl
@@ -24,7 +23,6 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Named
 import javax.inject.Singleton
 
@@ -55,15 +53,9 @@ object NetworkModule {
     @Named("baseUrl")
     fun provideBaseUrl(): String = BuildConfig.BASE_URL
 
-    /** Latest rate-limit state observed from any response; read by the UI layer. */
-    @Provides
-    @Singleton
-    fun provideRateLimitState(): AtomicReference<RateLimitSnapshot?> = AtomicReference(null)
-
     @Provides
     @Singleton
     fun provideOkHttpClient(
-        rateLimitState: AtomicReference<RateLimitSnapshot?>,
         tokenProvider: TokenProvider,
         // Lazy, not direct: the repository needs this client to make its own
         // requests, so injecting it eagerly would form a cycle. Nothing touches
@@ -122,7 +114,6 @@ object NetworkModule {
                     onThrottled = { path, waitedMs ->
                         Log.d("RateLimit", "throttled $path for ${waitedMs}ms")
                     },
-                    onObserved = { snapshot -> rateLimitState.set(snapshot) },
                 ),
             )
             // Innermost of the three: retries the actual network call with

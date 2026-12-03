@@ -9,11 +9,12 @@
   exclude.
 
   The two files must stay in step. Same reasoning applies; see
-  data_extraction_rules.xml for the long version.
+  data_extraction_rules.xml for the long version, including why the exclusion
+  names one file rather than the whole `datastore/` directory.
 -->
 <full-backup-content>
-    <!-- Credentials: DataStore lives under files/datastore/. -->
-    <exclude domain="file" path="datastore/" />
+    <!-- Credentials only. Every other DataStore in this directory is a setting. -->
+    <exclude domain="file" path="datastore/auth_tokens.preferences_pb" />
     <!-- Downloaded galleries: too large, and freely re-fetchable. -->
     <exclude domain="external" path="manga/" />
 </full-backup-content>

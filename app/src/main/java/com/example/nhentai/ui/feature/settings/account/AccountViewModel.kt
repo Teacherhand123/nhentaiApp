@@ -167,9 +167,28 @@ class AccountViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Signs one device out.
+     *
+     * Guarded against a second request for the same row: the button is replaced
+     * by a spinner while this runs, but the row can still be tapped twice in the
+     * frame before that recomposition lands, and a duplicate DELETE would spend
+     * another request against the route's budget to be told the session is
+     * already gone.
+     */
     fun revokeSession(sessionId: String) {
+        if (_sessions.value.revoking != null) return
+
         viewModelScope.launch {
+            _sessions.update { it.copy(revoking = sessionId, error = null) }
+
             val result = authRepository.revokeSession(sessionId)
+
+            // Cleared on both paths, and before the reload: a spinner left running
+            // on a row that will never change again is the worst outcome here, and
+            // an early return added later is one line away from doing exactly that.
+            _sessions.update { it.copy(revoking = null) }
+
             if (result.isSuccess) {
                 // Reload rather than removing locally: the server is the authority
                 // on which sessions remain.

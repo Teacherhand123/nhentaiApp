@@ -23,7 +23,10 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import android.app.Activity
+import android.view.View
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -44,9 +47,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.abs
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,6 +68,7 @@ import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.LocalBannerQueue
+import com.example.nhentai.ui.common.LocalStatusBarScrimState
 
 /**
  * Full-screen reader.
@@ -108,6 +116,30 @@ fun ReaderRoute(
             }
         }
     }
+
+    // Hides the system bars while immersive, and — the part that matters — puts
+    // them back on the way out.
+    //
+    // The bars belong to the *activity's window*, not to this screen, so nothing
+    // about leaving the reader restores them by itself. `DisposableEffect` is what
+    // makes the restoration guaranteed: it runs on dispose, which covers the back
+    // gesture, a pop, and the whole reader being torn down together. Without that
+    // the app would come back from a gallery with no status bar and a bottom
+    // navigation that draws under the gesture handle.
+    SystemBarsVisibility(hidden = uiState.isImmersive)
+
+    // The scrim too.
+    //
+    // `StatusBarScrim` is drawn at the root for every screen, so hiding the bars
+    // alone left a 45% black band across the top of the artwork -- a tint with
+    // nothing behind it to tint. It exists to keep the clock readable; with no
+    // clock, it is only a smear.
+    //
+    // The scrim is a sibling of this destination, not an ancestor, so the claim
+    // has to travel through a shared holder rather than downwards. See
+    // [StatusBarScrimState] for what goes wrong with the obvious approach.
+    val scrimState = LocalStatusBarScrimState.current
+    if (uiState.isImmersive) scrimState.HiddenWhileComposed()
 
     when {
         uiState.isLoading && !uiState.hasPages -> {
@@ -454,6 +486,64 @@ private const val MAX_ZOOM = 3f
 private fun wordAspectRatio(page: ReaderPage): Float {
     if (page.width <= 0 || page.height <= 0) return DEFAULT_ASPECT
     return (page.width.toFloat() / page.height).coerceIn(0.1f, 5f)
+}
+
+/**
+ * Shows or hides the system bars for as long as the caller is composed.
+ *
+ * # Why this exists
+ *
+ * The reader's immersive mode used to hide only its own chrome — the page
+ * indicator and the title — while claiming in [ReaderUiState.isImmersive] that
+ * "the system bars are hidden". They were not: nothing in the app ever touched
+ * `WindowInsetsController`, so a tap narrowed the page indicator away and left the
+ * clock, the battery and the navigation pill sitting on the artwork.
+ *
+ * # Why the bars are restored on dispose
+ *
+ * They are a property of the activity window, not of this screen. Nothing else in
+ * the app sets them, so a gallery left in immersive mode would carry the hidden
+ * bars into every screen behind it and they would never come back on their own.
+ * Restoring in `onDispose` covers every way out — the back gesture, a pop, a tab
+ * switch, the activity finishing — because all of them destroy this composition.
+ *
+ * # Why the behaviour, not just the visibility
+ *
+ * `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` keeps the gesture affordance: an
+ * edge swipe reveals the bars for a moment even while they are hidden. Swiping
+ * the status bar down to read a notification has to keep working in a full-screen
+ * reader.
+ */
+@Composable
+private fun SystemBarsVisibility(hidden: Boolean) {
+    val view = LocalView.current
+
+    DisposableEffect(Unit) {
+        onDispose {
+            // Always restore, whatever state the screen was left in. See above.
+            view.showSystemBars()
+        }
+    }
+
+    // Keyed on the flag alone, so recomposing for an unrelated reason does not
+    // touch the window again — each call here is an IPC to the system UI process.
+    LaunchedEffect(hidden) {
+        if (hidden) view.hideSystemBars() else view.showSystemBars()
+    }
+}
+
+private fun View.hideSystemBars() {
+    val window = (context as? Activity)?.window ?: return
+    WindowCompat.getInsetsController(window, this).apply {
+        systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.systemBars())
+    }
+}
+
+private fun View.showSystemBars() {
+    val window = (context as? Activity)?.window ?: return
+    WindowCompat.getInsetsController(window, this).show(WindowInsetsCompat.Type.systemBars())
 }
 
 /** Fallback ratio (~A4 portrait) for pages with missing dimensions. */

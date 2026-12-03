@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -18,9 +20,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.AuthSession
@@ -42,6 +50,27 @@ fun SessionsScreen(
     onRevoke: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The row awaiting confirmation, or null.
+    //
+    // Held here rather than in the view model: it is a property of this screen
+    // being open, and a rotation that restored the dialog over a list that had
+    // since reloaded would be worse than dismissing it. `rememberSaveable` is
+    // deliberately not used for the same reason.
+    var pendingRevoke by remember { mutableStateOf<AuthSession?>(null) }
+
+    pendingRevoke?.let { session ->
+        RevokeSessionDialog(
+            session = session,
+            onConfirm = {
+                // Dismissed first, so the dialog cannot reappear behind the
+                // spinner. The row itself is what reports progress from here.
+                pendingRevoke = null
+                onRevoke(session.id)
+            },
+            onDismiss = { pendingRevoke = null },
+        )
+    }
+
     Scaffold(
         modifier = modifier,
         // No back arrow: the system back gesture leaves this screen, and it is
@@ -86,7 +115,14 @@ fun SessionsScreen(
                             }
                         }
                         items(state.sessions, key = { it.id }) { session ->
-                            SessionRow(session = session, onRevoke = onRevoke)
+                            SessionRow(
+                                session = session,
+                                // Only the row being revoked spins. The others stay
+                                // interactive on purpose -- one revocation does not
+                                // depend on another.
+                                isRevoking = state.revoking == session.id,
+                                onRevoke = { pendingRevoke = session },
+                            )
                             HorizontalDivider()
                         }
                     }
@@ -97,7 +133,14 @@ fun SessionsScreen(
 }
 
 @Composable
-private fun SessionRow(session: AuthSession, onRevoke: (String) -> Unit) {
+private fun SessionRow(
+    session: AuthSession,
+    isRevoking: Boolean,
+    onRevoke: () -> Unit,
+) {
+    // Resolved in composition so it follows the selected language.
+    val revokingDescription = stringResource(R.string.sessions_signing_out)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -134,11 +177,73 @@ private fun SessionRow(session: AuthSession, onRevoke: (String) -> Unit) {
         }
 
         if (!session.current) {
-            TextButton(onClick = { onRevoke(session.id) }) {
-                Text(stringResource(R.string.action_sign_out))
+            if (isRevoking) {
+                // Replaces the button rather than disabling it. A greyed-out label
+                // would be a control that still looks pressable while nothing
+                // happens, and its width would shift when the label swapped for a
+                // spinner; a fixed box keeps the row from reflowing.
+                //
+                // `contentDescription` is what makes the wait audible: a spinner
+                // draws nothing a screen reader can announce.
+                Box(
+                    modifier = Modifier.size(REVOKE_BUTTON_SIZE),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .semantics {
+                                contentDescription = revokingDescription
+                            },
+                        strokeWidth = 2.dp,
+                    )
+                }
+            } else {
+                TextButton(onClick = onRevoke) {
+                    Text(stringResource(R.string.action_sign_out))
+                }
             }
         }
     }
+}
+
+/**
+ * Confirms signing another device out.
+ *
+ * Revoking is not recoverable from this screen -- the session is gone, and only
+ * signing in again on that device brings it back -- so it gets a confirmation for
+ * the same reason deleting a download does. The device label is named in the body
+ * because the list rows look alike, and "sign out this device?" over a list of
+ * five would not say *which*.
+ */
+@Composable
+private fun RevokeSessionDialog(
+    session: AuthSession,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_sign_out_device_title)) },
+        text = {
+            Text(
+                stringResource(
+                    R.string.dialog_sign_out_device_body,
+                    deviceLabel(session.userAgent),
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.dialog_sign_out_device_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 /**
@@ -167,6 +272,15 @@ private fun deviceLabel(userAgent: String?): String = when {
     // that might mean something to the user, and there is no translation for it.
     else -> userAgent.take(40)
 }
+
+/**
+ * Width reserved for the per-row action.
+ *
+ * Fixed so swapping the button for a spinner does not reflow the row: the label
+ * and the progress indicator are different widths, and a row that jumps sideways
+ * while the user is waiting reads as the list having changed.
+ */
+private val REVOKE_BUTTON_SIZE = 48.dp
 
 private fun formatEpoch(epochSeconds: Long): String {
     val formatter = SimpleDateFormat("d MMM yyyy", Locale.getDefault())

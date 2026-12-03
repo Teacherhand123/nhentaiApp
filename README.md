@@ -15,14 +15,17 @@ Browsing, filtering and offline reading are complete:
   malformed term is pointed at rather than silently returning nothing. Typing never
   spends a request; a query runs when the keyboard's search key is pressed.
 - **Gallery detail** — tags grouped by kind, page thumbnails, related galleries.
-- **Reader** — continuous scroll, pinch-to-zoom, prefetching, remembered position.
+- **Reader** — continuous scroll, pinch-to-zoom, prefetching (0–3 pages ahead, see
+  [Prefetching](#prefetching)), remembered position, and a tap-to-toggle **immersive
+  mode** that hides the system bars and the status-bar scrim.
 - **Downloads** — per-page, resumable, readable with no network at all.
-- **Favourites, sessions and API keys** on a signed-in account.
+- **Favourites, sessions and API keys** on a signed-in account. Signing another device
+  out asks for confirmation, spins on that row while it runs, and reports the result.
 - **Settings** — a list of sections, each on its own screen: accent colour, light/dark,
   storage limit, cache management, a **UI language switch** between English and
   Chinese, and a manually triggered **update check**.
-- **In-app notifications** — transient messages from every screen except downloads
-  are announced by the same capsule banner dropping in from the top.
+- **In-app notifications** — transient messages from every screen, downloads
+  included, are announced by the same capsule banner dropping in from the top.
 
 Bottom bar order is Home → Favourites → Downloads → Settings.
 
@@ -75,9 +78,9 @@ an unsigned APK.
 ### Credentials are excluded from backup
 
 `res/xml/data_extraction_rules.xml` (API 31+) and `res/xml/backup_rules.xml` (API
-26–30) exclude the DataStore directory from cloud backup and device transfer. Both
-files are needed: the platform only reads `dataExtractionRules` from Android 12, and
-this app supports Android 8.
+26–30) exclude one file from cloud backup and device transfer:
+`files/datastore/auth_tokens.preferences_pb`. Both rule files are needed: the platform
+only reads `dataExtractionRules` from Android 12, and this app supports Android 8.
 
 The tokens are stored unencrypted — see `AuthTokenStore` for that trade-off — so
 anything that can read the app's files can read the account. Backup is one of the
@@ -86,8 +89,22 @@ having: it hands the app a credential that may already have been revoked, and it
 renders a signed-in state it cannot substantiate. The downloads directory is excluded
 for a different reason — it runs to gigabytes and is freely re-fetchable.
 
-Settings are deliberately left in the backup. They are the one thing worth carrying
-across a device, and none of them identifies the user.
+**One file, not the directory.** Every setting lives in the same `datastore/` folder —
+theme, language, feed filter, storage limit, reader preferences, reading progress — so
+excluding the folder to protect the tokens also excluded everything worth carrying to a
+new device. It did that for a release, while this section and the XML's own comment
+either claimed the opposite. The backup set in that period contained a WorkManager
+database and an empty `updates/` folder.
+
+The exclusion therefore names the file. That makes the string load-bearing across a
+boundary the compiler cannot see: rename the DataStore and the path silently stops
+matching. `AUTH_TOKEN_STORE_NAME` in `AuthTokenStore` is the single source of the name,
+and `BackupRulesTest` asserts both XML files exclude it — so a rename fails a test
+instead of uploading a refresh token. Run that test with `--rerun-tasks` after touching
+only the XML; Gradle otherwise leaves the task up to date.
+
+Settings are deliberately left in the backup, and now genuinely are. They are the one
+thing worth carrying across a device, and none of them identifies the user.
 
 ---
 
@@ -96,7 +113,7 @@ across a device, and none of them identifies the user.
 ```bash
 ./gradlew assembleDebug          # debug build
 ./gradlew assembleRelease        # signed release build
-./gradlew testDebugUnitTest      # 136 unit tests
+./gradlew testDebugUnitTest      # 141 unit tests
 ```
 
 ---
@@ -158,8 +175,10 @@ The implementation overrides two composition locals:
 `Expected an activity context for creating a HiltViewModelFactory`. The activity context
 stays, and only the resources are swapped.
 
-All 298 user-facing strings live in `values/strings.xml` with a full translation in
-`values-zh/strings.xml`.
+All 305 user-facing strings live in `values/strings.xml` with a full translation in
+`values-zh/strings.xml` — 305 in each, so the two files carry identical key sets.
+(Lint enforces this: a key added to one and not the other is a build error, which is
+how the count stayed honest enough to check.)
 
 ---
 
@@ -316,6 +335,42 @@ read with no way back but scrolling.
 
 ---
 
+## Prefetching
+
+The reader warms the disk cache for a few pages ahead so scrolling does not wait on the
+network. The page itself still loads through the image loader; what this moves off the
+critical path is the download, not the decode.
+
+**The target is disk, not memory.** The memory cache is capped at roughly 12 MB and one
+decoded page is about 8 MB, so a prefetch that wrote there would evict the page being
+read. The disk cache holds the compressed image instead — around 150 KB a page — and
+reads back in tens of milliseconds. The request therefore carries
+`memoryCachePolicy(DISABLED)` and its result is never observed: only the disk write
+matters.
+
+**Count, not a switch.** Settings offers `Off`, `1`, `2` or `3` pages ahead, stored as
+`prefetchPageCount` with `0` meaning off. There is no separate "Wi-Fi only" option: an
+earlier build had one, and with it enabled the reader would warm nothing on mobile data
+while the chips still read `3` — one setting describing a count and another silently
+overriding it. A reader who wants to spend no traffic on prefetching picks `Off`.
+
+**Only once scrolling has settled.** The index is a `snapshotFlow` debounced by 150 ms,
+so a fast drag crosses pages without starting and cancelling a batch per page.
+`collectLatest` then disposes the previous batch before starting the next, which is what
+keeps the queue from growing mid-scroll.
+
+The index reaches that flow through `rememberUpdatedState`. Reading the `Int` parameter
+directly records no snapshot read — the parameter is read at the call site, in the
+parent — so the flow emitted its initial value once and never again, and only the pages
+ahead of wherever the reader opened were ever warmed. The `LaunchedEffect` is
+deliberately *not* keyed on the index: restarting it per page change would defeat the
+debounce.
+
+Downloaded pages are skipped. Reading them from disk is already faster than any fetch,
+and enqueueing one would only write a second copy of a file that is right there.
+
+---
+
 ## Search
 
 `/search` allows ten requests a minute anonymously, which an impatient typist would
@@ -440,21 +495,44 @@ So `TopBannerHost` is now the only host, mounted once above the navigation graph
 `NhentaiApp`. Every message — an expired session, favourites, settings, the reader —
 goes through it.
 
-### Downloads are deliberately silent
+### Downloads announce their whole life cycle
 
-Nothing about a download is announced here. Download state lives on the downloads
-screen itself — a card that turns into its finished state, a badge, a progress ring —
-and that screen is the only place it is reported.
+`Started`, `Completed`, `Failed` and `Cancelled` each raise a banner. A download
+outlives the screen it was started from, so a card turning green in a tab the user is
+not looking at is not feedback.
 
-An earlier version emitted four events per gallery (`Started`, `Completed`, `Failed`,
-`Cancelled`) and showed each as a banner. That was removed for two reasons. A batch of
-five downloads produced ten notices, which queued up faster than a person could dismiss
-them; and the queue had a defect that made an identical message re-arm itself, so the
-stream never ended.
+This was removed once and has now been restored, and both halves of that history
+matter.
 
-The `DownloadEvents` class survives, but carries no message and no event type — just a
-bare signal that wakes the progress poller in `DownloadRepository.activeDownloads`.
-Deleting it would not remove a feature; it would stop the downloads screen updating.
+**Why it was removed.** A version announced all four and the result was unusable: a
+batch of five taps produced a stream of notices that could not be dismissed faster
+than they arrived. `DownloadEvents` was reduced to a bare `Unit` — no message, no
+event type — purely to make the stream stop.
+
+**Why that diagnosis was wrong.** The flood was not caused by announcing four stages.
+It was caused by the queue identifying messages by their *content*: `BannerMessage` is
+a data class, so two identical notices collided on the same key in the
+`Map<BannerMessage, Deferred>` that tracked completion, and one `show()` call would
+wait forever on a handle the other had overwritten. Separately, the host deduplicated
+arrivals on `(text, tone)` and never cleared that record, so a genuinely new message
+with the same wording was never shown at all. Both are recorded in `TopBannerHost`.
+
+The symptom looked like "too many notices"; the cause was one notice re-arming
+itself. Silence was applied to a queue defect.
+
+**Why it is safe now.** `BannerMessage` carries an `id` declared in the class body, so
+it is excluded from `equals` and unique per instance. The queue holds `Entry` objects
+rather than a map keyed by message, and the host keys its effect on that id. Two
+identical banners are two independent entries that each display once and each complete.
+
+A failure is announced only when it is final: a `Result.retry()` will run again, and
+reporting it would describe a decision nobody has made. Cancelling is announced with
+the `Info` tone rather than `Error` — nothing went wrong, the user asked for it.
+
+The `DownloadEvents` class still exists for a second reason: `lifecycle` wakes the
+progress poller in `DownloadRepository.activeDownloads`, which otherwise has no way to
+know when WorkManager's state changed. `emit()` alone wakes it; `emit(event)` also
+raises a banner.
 
 ### One shape
 
@@ -492,7 +570,17 @@ plumbing rather than of behaviour: every call site's `LaunchedEffect` kept its s
 
 ## Tests
 
-`./gradlew testDebugUnitTest` — 136 tests.
+`./gradlew testDebugUnitTest` — 141 tests.
+
+Two things to know before trusting a green run:
+
+- **Pass `--rerun-tasks` when you changed only a resource.** The `BackupRulesTest`
+  cases read `res/xml/*.xml` off disk; Gradle considers the test task up to date when
+  no Kotlin changed, so an edited XML alone does not re-run them. That was verified by
+  breaking the rule deliberately and watching the suite pass, then fail only under
+  `--rerun-tasks`.
+- The count is asserted by nobody, so treat it as documentation rather than a
+  guarantee -- it has drifted before.
 
 | Area | What is pinned |
 | --- | --- |

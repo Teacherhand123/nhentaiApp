@@ -185,12 +185,6 @@ class UpdateViewModel @Inject constructor(
         _uiState.value = UpdateState.Available(update)
     }
 
-    /** Dismisses a terminal state back to idle, so the row can be used again. */
-    fun reset() {
-        job?.cancel()
-        _uiState.value = UpdateState.Idle
-    }
-
     /**
      * Opens the per-app "install unknown apps" page.
      *

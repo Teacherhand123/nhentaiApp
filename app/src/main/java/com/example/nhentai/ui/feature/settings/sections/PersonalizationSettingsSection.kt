@@ -8,7 +8,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Brightness4
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -46,7 +45,6 @@ fun PersonalizationSettingsSection(
     onThemeModeChange: (ThemeMode) -> Unit,
     onNeutralSurfacesChange: (Boolean) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
-    onPrefetchOnWifiOnlyChange: (Boolean) -> Unit,
     onPrefetchPageCountChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -144,22 +142,10 @@ fun PersonalizationSettingsSection(
 
         SettingsDivider()
 
-        SettingsRow(
-            title = stringResource(R.string.settings_prefetch_wifi_title),
-            description = stringResource(R.string.settings_prefetch_wifi_desc),
-            icon = Icons.Outlined.Wifi,
-            trailing = {
-                Switch(
-                    checked = settings.prefetchOnWifiOnly,
-                    onCheckedChange = onPrefetchOnWifiOnlyChange,
-                )
-            },
-        )
-
-        SettingsDivider()
-
         // A row of chips rather than a drop-down: there are four options and the
         // whole point is to see which one is active without opening anything.
+        // "Off" is in this row rather than a separate switch, so the count shown
+        // is the count that will be used -- on any connection.
         SettingsRow(
             title = stringResource(R.string.settings_prefetch_count_title),
             description = if (settings.prefetchPageCount == 0) {

@@ -73,9 +73,9 @@ internal object RateLimitRegistry {
     )
 
     /**
-     * Budgets when a user token or API key is in use. Only the routes whose
-     * limits the documentation states differently from anonymous are listed;
-     * the rest are assumed to stay as they are.
+     * Budgets when a user token is in use. Only the routes whose limits the
+     * documentation states differently from anonymous are listed; the rest are
+     * assumed to stay as they are.
      */
     private val AUTHENTICATED: List<Pair<(String) -> Boolean, RateLimitRule>> = listOf(
         match { it == "/api/v2/search" } to RateLimitRule(permits = 20, windowMillis = MINUTE),
@@ -97,7 +97,7 @@ internal object RateLimitRegistry {
     /**
      * The rule governing [path].
      *
-     * @param authenticated true when requests carry a user token or API key.
+     * @param authenticated true when requests carry a user token.
      */
     fun ruleFor(path: String, authenticated: Boolean): RateLimitRule {
         if (authenticated) {

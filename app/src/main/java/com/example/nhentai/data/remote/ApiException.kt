@@ -8,8 +8,10 @@ import java.io.IOException
  * The v2 API signals problems in three ways the UI cares about differently:
  * - `429` — rate limited. `Retry-After` (seconds) is surfaced via [retryAfterSeconds]
  *   so the UI can offer "retry in Ns" instead of a bare failure.
- * - `401/403` — the API key or user token is missing/invalid, or a feature flag
- *   (e.g. `allow_downloads`) is off.
+ * - `401/403` — the user token is missing, expired or rejected, or a feature flag
+ *   (e.g. `allow_downloads`) is off. The app ships no API key, so a recovered
+ *   session -- a retry after refresh -- is the only thing that fixes these; see
+ *   `TokenRefreshInterceptor`.
  * - `404` — the gallery/tag was removed or hidden.
  */
 sealed class ApiException(

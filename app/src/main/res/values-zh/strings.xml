@@ -128,6 +128,13 @@
     <string name="downloads_err_resume">无法继续下载</string>
     <string name="downloads_err_delete">无法删除</string>
 
+    <!-- Download banners: one per stage -->
+    <string name="download_started">已开始下载</string>
+    <string name="download_complete">下载完成</string>
+    <string name="download_failed">下载失败</string>
+    <string name="download_failed_unreachable">下载失败 — 无法连接服务器</string>
+    <string name="download_cancelled">已取消下载</string>
+
     <!-- Confirmation: delete one download -->
     <string name="dialog_delete_download_title">删除下载？</string>
     <string name="dialog_delete_download_pages">%1$d 页</string>
@@ -184,8 +191,6 @@
     <string name="settings_appearance_desc">跟随设备，或强制使用某一种模式。</string>
     <string name="settings_neutral_title">中性背景</string>
     <string name="settings_neutral_desc">让表面保持灰色，而不是用主题色染色。</string>
-    <string name="settings_prefetch_wifi_title">仅在 Wi-Fi 下预读</string>
-    <string name="settings_prefetch_wifi_desc">提前加载后面的页面。关闭后将使用移动数据。</string>
     <string name="settings_prefetch_count_title">预读页数</string>
     <string name="settings_prefetch_count_off_desc">关闭 — 每页在翻到时才加载。</string>
     <string name="settings_prefetch_count_desc">阅读时提前加载后面多少页。</string>
@@ -295,6 +300,12 @@
     <string name="sessions_this_device">此设备</string>
     <string name="sessions_signed_in_at">登录于 %1$s</string>
     <string name="sessions_unknown_device">未知设备</string>
+    <string name="sessions_signing_out">正在退出</string>
+
+    <!-- Confirmation: sign one device out -->
+    <string name="dialog_sign_out_device_title">退出此设备？</string>
+    <string name="dialog_sign_out_device_body">%1$s 需要重新登录才能使用你的账号。</string>
+    <string name="dialog_sign_out_device_confirm">退出登录</string>
     <string name="sessions_device_android">Android 设备</string>
     <string name="sessions_device_iphone">iPhone</string>
     <string name="sessions_device_ipad">iPad</string>

@@ -61,30 +61,10 @@ class DownloadMetaStore @Inject constructor(
     }
 
     /**
-     * Every downloaded gallery, most recent first.
-     *
-     * Reads each folder's metadata rather than a database, so the list is correct
-     * even if the database was cleared while the files survived.
-     */
-    suspend fun listAll(): List<DownloadMeta> = withContext(Dispatchers.IO) {
-        val root = paths.root
-        if (!root.exists()) return@withContext emptyList()
-
-        root.listFiles()
-            .orEmpty()
-            .asSequence()
-            .filter { it.isDirectory }
-            .mapNotNull { dir -> dir.name.toLongOrNull() }
-            .mapNotNull { id -> readBlocking(id) }
-            .sortedByDescending { it.completedAtEpochSeconds }
-            .toList()
-    }
-
-    /**
      * [read] without the coroutine hop, for use inside a [Dispatchers.IO] block.
      *
-     * `listAll` already runs on IO; suspending per gallery would bounce dispatchers
-     * for no reason.
+     * Callers that already walk the folder tree per gallery use this so the reads
+     * do not bounce dispatchers once per entry.
      */
     internal fun readBlocking(galleryId: Long): DownloadMeta? {
         val file = paths.metaFile(galleryId)

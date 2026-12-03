@@ -258,6 +258,19 @@ object SearchQueryParser {
      * Only namespace prefixes are offered: they are the part of the grammar with a
      * fixed vocabulary, whereas tag values are open-ended and would need a
      * network round trip to suggest.
+     *
+     * # Not wired to anything
+     *
+     * No caller in the app uses this today. It is kept rather than deleted because
+     * it is not dead code in the usual sense -- it is a finished, tested piece of
+     * the grammar with three cases in `SearchQueryParserTest`, and the screen that
+     * would use it exists. Removing it would delete working behaviour and its
+     * coverage to tidy a file, and re-deriving it later is the same work again.
+     *
+     * It is deliberately *not* hooked into [com.example.nhentai.ui.feature.search]
+     * yet: the search field highlights and reports errors as the user types, and a
+     * suggestion popup competing with that for the same space is a design decision
+     * nobody has made. Anyone adding one should start here.
      */
     fun completionsFor(input: String, caret: Int): List<String> {
         if (caret > input.length) return emptyList()

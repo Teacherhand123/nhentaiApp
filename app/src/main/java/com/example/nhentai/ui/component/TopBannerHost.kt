@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** How urgent a banner is, which decides its icon and colour. */
 enum class BannerTone {
@@ -51,14 +53,43 @@ enum class BannerTone {
     Error,
 }
 
-/** One banner: a short line, a tone, and optionally a reply. */
+/**
+ * One banner: a short line, a tone, and optionally a reply.
+ *
+ * [id] is the identity the queue and the host key everything on, and it is
+ * deliberately *not* part of the data class's constructor.
+ *
+ * # Why an identity separate from the content
+ *
+ * Two banners can carry identical text -- tapping download twice in a row
+ * produces two notices with the same wording -- and they are still two separate
+ * messages that must each be shown and each be completed.
+ *
+ * Everything that went wrong in this file's earlier revisions came from using the
+ * *content* as the identity:
+ *
+ * - The queue kept completion handles in a `Map<BannerMessage, …>`. Because the
+ *   data class compares by content, the second identical message overwrote the
+ *   first one's handle, and the first `show()` call waited forever.
+ * - The host deduplicated arrivals on `(text, tone)`. To stop a repeated message
+ *   re-arming itself it stopped clearing that record, which meant a genuinely
+ *   new message with the same wording was never shown at all.
+ *
+ * Declaring [id] in the class body (rather than as a parameter) keeps it out of
+ * `equals`, `hashCode` and `toString`, while `copy()` correctly produces a new
+ * one -- a copy *is* a new message. Identity is now something the type cannot get
+ * wrong.
+ */
 data class BannerMessage(
     val text: String,
     val tone: BannerTone = BannerTone.Info,
     /** Label for a single action button, or null for none. */
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
-)
+) {
+    /** Unique per instance and unrelated to [text]. See the note on the class. */
+    val id: Any = Any()
+}
 
 /**
  * Queues banners so several can be asked for in quick succession.
@@ -72,22 +103,46 @@ data class BannerMessage(
  * `SnackbarHostState` plays exactly this role for snackbars, which is what this
  * replaces; the semantics are kept deliberately similar so the migration is one
  * of plumbing rather than of behaviour.
+ *
+ * # Why the queue holds entries and not messages
+ *
+ * Each queued item is an [Entry] pairing the message with its own completion
+ * handle. The handles are never stored in a map keyed by the message, which is
+ * what used to make two identical messages collide -- see the note on
+ * [BannerMessage.id].
+ *
+ * # Why every wait is bounded
+ *
+ * [show] suspends until its banner has left the screen, matching
+ * `showSnackbar`, and callers collect their event flows inside that suspension.
+ * A `Flow.collect` does not pull the next element until the previous lambda
+ * returns, so a completion that never arrives does not lose one banner: it stops
+ * that screen's notices for the rest of the process, and can apply backpressure
+ * to the producer behind the flow as well.
+ *
+ * The host is therefore not the only thing keeping this honest.
+ * [MAX_SHOW_MILLIS] is a floor on the damage if it ever fails to call
+ * [onFinished] -- because it was removed from the composition, because an
+ * animation threw, or because a future change forgot to mount it, which is
+ * exactly what happened to this file once already. A timed-out banner is dropped
+ * silently: a notice is best-effort, and one nobody can see is worth less than
+ * the notices queued behind it.
  */
 class BannerQueueState {
 
-    private val queued = mutableListOf<BannerMessage>()
+    private class Entry(
+        val message: BannerMessage,
+        val done: CompletableDeferred<Unit> = CompletableDeferred(),
+    )
 
-    /**
-     * Completes when the matching banner has left the screen.
-     *
-     * Keyed by the message instance rather than by index, so a caller awaiting its
-     * own banner is unaffected by anything queued behind it.
-     */
-    private val completion = mutableMapOf<BannerMessage, CompletableDeferred<Unit>>()
+    private val queued = ArrayDeque<Entry>()
 
     /** The banner being shown right now, or null when nothing is. */
     var current by mutableStateOf<BannerMessage?>(null)
         private set
+
+    /** The entry backing [current], so completion can be matched by identity. */
+    private var showing: Entry? = null
 
     /**
      * Shows [message] after whatever is already up, and returns when it is gone.
@@ -96,32 +151,60 @@ class BannerQueueState {
      * written against a snackbar keeps working unchanged. The value it returns is
      * meaningless -- a banner has no result beyond "seen" -- and is Unit for the
      * same reason.
+     *
+     * Returns after [MAX_SHOW_MILLIS] at the latest even if the banner is never
+     * acknowledged, having removed it from the queue on the way out.
      */
     suspend fun show(message: BannerMessage) {
-        val done = CompletableDeferred<Unit>()
-        completion[message] = done
-        queued += message
+        val entry = Entry(message)
+        queued += entry
         promoteIfIdle()
-        done.await()
+
+        val acknowledged = withTimeoutOrNull(MAX_SHOW_MILLIS) { entry.done.await() }
+        // Timed out: the host never finished this one, so take it back rather
+        // than leave it occupying the screen and blocking everything behind it.
+        if (acknowledged == null) discard(entry)
     }
 
-    /** Non-suspending form, for callers with no coroutine to wait in. */
+    /**
+     * Non-suspending form, for callers with no coroutine to wait in.
+     *
+     * The banner is queued and shown like any other; nothing waits for it. It is
+     * still removable by [discard] if the host never acknowledges it, so a
+     * message posted this way cannot wedge the queue either.
+     */
     fun showNow(message: BannerMessage) {
-        completion[message] = CompletableDeferred()
-        queued += message
+        queued += Entry(message)
         promoteIfIdle()
     }
 
     /** Called by the host once a banner has finished its exit animation. */
     internal fun onFinished(message: BannerMessage) {
-        if (current === message) current = null
-        completion.remove(message)?.complete(Unit)
+        val entry = showing ?: return
+        if (entry.message.id !== message.id) return
+
+        showing = null
+        current = null
+        entry.done.complete(Unit)
+        promoteIfIdle()
+    }
+
+    /** Removes [entry] wherever it is, and unblocks its waiter. */
+    private fun discard(entry: Entry) {
+        queued.remove(entry)
+        if (showing === entry) {
+            showing = null
+            current = null
+        }
+        entry.done.complete(Unit)
         promoteIfIdle()
     }
 
     private fun promoteIfIdle() {
-        if (current != null) return
-        current = queued.removeFirstOrNull()
+        if (showing != null) return
+        val next = queued.removeFirstOrNull() ?: return
+        showing = next
+        current = next.message
     }
 }
 
@@ -159,6 +242,19 @@ class BannerQueueState {
  * gets its message shown afterwards rather than overwriting it -- the situation
  * `SnackbarHostState` used to handle, and the reason this exists in the same
  * shape.
+ *
+ * # Why the effect is keyed on the identity
+ *
+ * It used to be keyed on a counter that was bumped whenever `(text, tone)`
+ * changed, because the message itself carries an `onAction` lambda that is a new
+ * instance on every recomposition of the caller -- keying on the message would
+ * restart the dwell countdown constantly. The counter then needed a "have I seen
+ * this already" record to stop a repeated message re-arming itself, and that
+ * record was never cleared, so an identical *new* message was never shown.
+ *
+ * Keying on [BannerMessage.id] removes the whole problem: it is stable across
+ * recompositions and unique across arrivals, so each banner starts exactly one
+ * dwell and no bookkeeping is required.
  */
 @Composable
 fun TopBannerHost(
@@ -172,40 +268,15 @@ fun TopBannerHost(
 
     val message = queue.current
 
-    // A key that changes when a *new* banner arrives, and only then.
-    //
-    // `BannerMessage` holds an `onAction` lambda, and a lambda is a fresh instance
-    // on every recomposition of the caller. Keying the effect on the message
-    // therefore restarted it constantly -- cancelling the countdown before it
-    // reached the dwell time -- so a banner with an action never timed out. This
-    // counter changes only when the text or tone does.
-    val arrival = remember { intArrayOf(0) }
-    var lastSeen by remember { mutableStateOf<Pair<String, BannerTone>?>(null) }
+    // The identity that drives the effect, read through `rememberUpdatedState` so
+    // the effect body always sees the latest message without being keyed on it.
+    val latest by rememberUpdatedState(message)
 
-    val identity = message?.let { it.text to it.tone }
-    // TEMP DIAGNOSTIC -- remove once the repeat rate is measured.
-    android.util.Log.d(
-        "BannerDiag",
-        "compose current=${message?.text} identity=$identity lastSeen=$lastSeen" +
-            " arrival=${arrival[0]} shown=${shown?.text} visible=$visible",
-    )
-    if (identity != null && identity != lastSeen) {
-        lastSeen = identity
-        arrival[0]++
-        android.util.Log.d("BannerDiag", "ARRIVAL -> ${arrival[0]} for $identity")
-    }
-
-    LaunchedEffect(arrival[0]) {
-        val current = message ?: return@LaunchedEffect
-
-        android.util.Log.d("BannerDiag", "EFFECT-START arrival=${arrival[0]} text=${current.text}")
+    LaunchedEffect(latest?.id) {
+        val current = latest ?: return@LaunchedEffect
         shown = current
         visible = true
-
         delay(dwellMillis(current))
-
-        // Only retract if nothing newer replaced it while waiting.
-        android.util.Log.d("BannerDiag", "EFFECT-DWELL-DONE text=${current.text}")
         visible = false
     }
 
@@ -225,8 +296,6 @@ fun TopBannerHost(
     ) {
         // The last message, held so the slide-out is not empty.
         val current = shown ?: return@AnimatedVisibility
-        // A tap dismisses early. The queue is told so it can move on rather than
-        // waiting out the dwell time for a banner nobody is reading any more.
         Banner(current = current, onDismiss = { visible = false })
     }
 
@@ -234,24 +303,10 @@ fun TopBannerHost(
     // host is still composed is the signal: by the time this delay elapses the
     // slide-out has been drawn for its whole duration.
     LaunchedEffect(visible) {
-        android.util.Log.d("BannerDiag", "VISIBLE-EFFECT visible=$visible shown=${shown?.text}")
         if (!visible && shown != null) {
             delay(EXIT_MILLIS.toLong())
             val finished = shown
             shown = null
-            // NOT cleared here.
-            //
-            // Clearing it made every queued copy of an identical message look like
-            // a fresh arrival: play, finish, clear, recognise the next copy as new,
-            // play again. Measured on device, that ran forever -- `arrival` climbed
-            // 1, 2, 3 ... 27+ at one banner every 2.4 seconds while the queue
-            // drained, because each copy re-armed the one before it.
-            //
-            // Leaving the identity in place means a repeat of the message just
-            // shown is not treated as new. A genuinely different message still is,
-            // and a message arriving much later still is too -- `lastSeen` only
-            // holds the most recent one.
-            android.util.Log.d("BannerDiag", "FINISHED ${finished?.text} -> onFinished")
             // Told only after the animation, so the next banner does not slide in
             // on top of one that is still sliding out.
             if (finished != null) queue.onFinished(finished)
@@ -378,3 +433,13 @@ private fun dwellMillis(message: BannerMessage): Long =
 
 private const val ENTER_MILLIS = 220
 private const val EXIT_MILLIS = 180
+
+/**
+ * Ceiling on how long one banner may block its caller.
+ *
+ * Comfortably longer than the longest dwell plus both animations, so it never
+ * fires in normal operation; it exists only to stop a missing acknowledgement
+ * from wedging a screen's notices for the rest of the process. See
+ * [BannerQueueState].
+ */
+private const val MAX_SHOW_MILLIS = 6_000L

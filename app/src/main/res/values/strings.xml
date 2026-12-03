@@ -128,6 +128,13 @@
     <string name="downloads_err_resume">Could not resume download</string>
     <string name="downloads_err_delete">Could not delete</string>
 
+    <!-- Download banners: one per stage -->
+    <string name="download_started">Download started</string>
+    <string name="download_complete">Download complete</string>
+    <string name="download_failed">Download failed</string>
+    <string name="download_failed_unreachable">Download failed — server unreachable</string>
+    <string name="download_cancelled">Download cancelled</string>
+
     <!-- Confirmation: delete one download -->
     <string name="dialog_delete_download_title">Delete download?</string>
     <string name="dialog_delete_download_pages">%1$d pages</string>
@@ -184,8 +191,6 @@
     <string name="settings_appearance_desc">Follow the device, or force one mode.</string>
     <string name="settings_neutral_title">Neutral backgrounds</string>
     <string name="settings_neutral_desc">Keeps surfaces grey instead of tinting them with the accent.</string>
-    <string name="settings_prefetch_wifi_title">Prefetch on Wi-Fi only</string>
-    <string name="settings_prefetch_wifi_desc">Warms the next pages ahead of time. Off lets it use mobile data.</string>
     <string name="settings_prefetch_count_title">Pages to prefetch</string>
     <string name="settings_prefetch_count_off_desc">Off — each page loads when you reach it.</string>
     <string name="settings_prefetch_count_desc">How many pages ahead to load while you read.</string>
@@ -295,6 +300,12 @@
     <string name="sessions_this_device">This device</string>
     <string name="sessions_signed_in_at">Signed in %1$s</string>
     <string name="sessions_unknown_device">Unknown device</string>
+    <string name="sessions_signing_out">Signing out</string>
+
+    <!-- Confirmation: sign one device out -->
+    <string name="dialog_sign_out_device_title">Sign out this device?</string>
+    <string name="dialog_sign_out_device_body">%1$s will have to sign in again to use your account.</string>
+    <string name="dialog_sign_out_device_confirm">Sign out</string>
     <string name="sessions_device_android">Android device</string>
     <string name="sessions_device_iphone">iPhone</string>
     <string name="sessions_device_ipad">iPad</string>

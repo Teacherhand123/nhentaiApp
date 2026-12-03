@@ -17,9 +17,25 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * The name of the credentials DataStore, and therefore the file the backup rules
+ * have to name.
+ *
+ * `res/xml/data_extraction_rules.xml` and `res/xml/backup_rules.xml` exclude this
+ * one file by path -- `files/datastore/<name>.preferences_pb` -- because excluding
+ * the whole `datastore/` directory also excluded every setting, which is the one
+ * thing worth restoring. That makes this string load-bearing across a boundary the
+ * compiler cannot check: rename it and the exclusion silently stops matching, and
+ * the tokens start travelling to backups and to a new phone.
+ *
+ * `BackupRulesTest` pins it in both directions, so a rename fails a test instead of
+ * leaking. Change this constant and that test together.
+ */
+const val AUTH_TOKEN_STORE_NAME = "auth_tokens"
+
 /** One DataStore per process, as the delegate requires. */
 private val Context.authDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "auth_tokens",
+    name = AUTH_TOKEN_STORE_NAME,
 )
 
 /** The token pair for the signed-in account. */

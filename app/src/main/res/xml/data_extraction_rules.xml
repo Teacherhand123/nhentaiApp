@@ -6,18 +6,30 @@
 
   == The tokens ==
 
-  DataStore writes to `files/datastore/auth_tokens.preferences_pb` and holds the
-  access and refresh tokens as plain strings. It is not encrypted at rest, see
-  AuthTokenStore for that trade-off, so anything that can read the app's files
-  can read the account. Cloud backup and device transfer are two things that
-  can, and neither is a feature anyone asked for: restoring a session onto a new
-  phone does not sign the user in, it hands them a credential that may already
-  have been revoked, and the app then renders a signed-in state it cannot
-  substantiate.
+  DataStore writes the credentials to
+  `files/datastore/auth_tokens.preferences_pb`, holding the access and refresh
+  tokens as plain strings. They are not encrypted at rest (see AuthTokenStore for
+  that trade-off), so anything that can read the app's files can read the
+  account. Cloud backup and device transfer are two things that can, and neither
+  is a feature anyone asked for: restoring a session onto a new phone does not
+  sign the user in, it hands them a credential that may already have been
+  revoked, and the app then renders a signed-in state it cannot substantiate.
 
-  The whole `datastore/` directory is excluded rather than that one file,
-  because the file name is derived from the DataStore name and would silently
-  stop matching if it were ever renamed.
+  That one file is excluded by name, not the whole `datastore/` directory.
+
+  Excluding the directory was the first version, on the reasoning that the file
+  name is derived from the DataStore name and would silently stop matching if it
+  were ever renamed. The reasoning was sound and the conclusion was wrong: every
+  setting lives in that same directory, so the credentials were protected by
+  excluding the one thing worth carrying to a new device. The comment in the
+  device-transfer section below went on claiming otherwise, which is how a
+  backup set consisting of a WorkManager database and an empty `updates/` folder
+  survived review.
+
+  The rename risk is real and is now covered rather than avoided:
+  `AUTH_TOKEN_STORE_NAME` in AuthTokenStore is the single source of the name, and
+  `BackupRulesTest` asserts that both XML files exclude it. Renaming the store
+  without updating them fails a test.
 
   == The downloads ==
 
@@ -31,8 +43,8 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- Credentials. See the note above: DataStore lives under files/. -->
-        <exclude domain="file" path="datastore/" />
+        <!-- Credentials only. Every other DataStore in this directory is a setting. -->
+        <exclude domain="file" path="datastore/auth_tokens.preferences_pb" />
         <!-- Downloaded galleries: too large, and freely re-fetchable. -->
         <exclude domain="external" path="manga/" />
     </cloud-backup>
@@ -42,12 +54,12 @@
       travel, for the reason above; the downloads would fill the new device
       without being asked to.
 
-      Settings (theme, language, reading progress, feed filter) are deliberately
-      not excluded. They are the one thing worth carrying over, and none of them
-      identifies the user.
+      Settings (theme, language, reading progress, feed filter, storage limit,
+      reader) are deliberately not excluded, and now genuinely are not: they are
+      the one thing worth carrying over, and none of them identifies the user.
     -->
     <device-transfer>
-        <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="datastore/auth_tokens.preferences_pb" />
         <exclude domain="external" path="manga/" />
     </device-transfer>
 </data-extraction-rules>

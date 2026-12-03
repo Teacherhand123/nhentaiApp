@@ -40,9 +40,12 @@ private fun HttpException.toApiException(): ApiException {
             message = bodyMessage ?: "Rate limited, try again shortly",
         )
 
+        // A fallback for when the server sent no `error` field. The app ships no
+        // API key, so the only credential this can be about is the user's session --
+        // an earlier wording told the user to check a key they have no way to see.
         code == 401 || code == 403 -> ApiException.Unauthorized(
             code = code,
-            message = bodyMessage ?: "Not authorized — check your API key or the feature flag",
+            message = bodyMessage ?: "Not authorized — sign in again or check the feature flag",
         )
 
         code == 404 -> ApiException.NotFound(bodyMessage ?: "Not found")

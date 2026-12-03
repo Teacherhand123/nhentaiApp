@@ -41,6 +41,15 @@ data class SessionsUiState(
     val isLoading: Boolean = true,
     val sessions: List<AuthSession> = emptyList(),
     val error: AccountError? = null,
+    /**
+     * The session currently being revoked, or null.
+     *
+     * A single id rather than a set: the list only permits one revocation at a
+     * time, and a set would suggest otherwise. It drives the spinner on exactly
+     * that row -- a screen-wide [isLoading] would blank the list being looked at,
+     * which is the wrong thing to hide while the user waits.
+     */
+    val revoking: String? = null,
 )
 
 /** State for the API key list. */

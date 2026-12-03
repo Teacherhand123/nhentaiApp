@@ -6,9 +6,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.nhentai.ui.component.BannerMessage
+import com.example.nhentai.ui.component.BannerTone
+import com.example.nhentai.ui.component.LocalBannerQueue
+import com.example.nhentai.ui.feature.settings.account.AccountEffect
+import com.example.nhentai.ui.feature.settings.account.AccountMessage
 import com.example.nhentai.ui.feature.settings.account.AccountViewModel
 import com.example.nhentai.ui.feature.settings.account.ApiKeysScreen
 import com.example.nhentai.ui.feature.settings.account.SessionsScreen
+import com.example.nhentai.ui.feature.settings.account.accountMessageTexts
 
 /**
  * Signed-in devices destination.
@@ -16,6 +22,15 @@ import com.example.nhentai.ui.feature.settings.account.SessionsScreen
  * Loads on entry rather than at Settings level: the list is only useful while
  * this screen is visible, and fetching it earlier would spend a request for a
  * screen the user may never open.
+ *
+ * # Why the effects are collected here as well as in the section screen
+ *
+ * This is its own navigation destination, so [SettingsSectionScreen]'s collector
+ * is not composed while it is on screen -- and a `Channel`-backed effect flow does
+ * not queue for a collector that is not there. `revokeSession` reported its
+ * outcome through that flow, so a successful sign-out from this list was sent to
+ * nobody and said nothing. The banner only ever appeared for a revocation started
+ * from somewhere the section screen was watching, which is nowhere.
  */
 @Composable
 fun SettingsSessionsRoute(
@@ -26,6 +41,34 @@ fun SettingsSessionsRoute(
 
     LaunchedEffect(Unit) {
         viewModel.loadSessions()
+    }
+
+    val banners = LocalBannerQueue.current
+    val messages = accountMessageTexts()
+    LaunchedEffect(viewModel, messages, banners) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is AccountEffect.Message -> banners.show(
+                    BannerMessage(
+                        text = messages.getValue(effect.message),
+                        // Signing another device out is the only outcome this
+                        // screen produces, and it is what the user asked for --
+                        // a success tone would be reading as an achievement.
+                        tone = when (effect.message) {
+                            AccountMessage.SignedIn,
+                            AccountMessage.Created,
+                            -> BannerTone.Success
+
+                            AccountMessage.SignedOut,
+                            AccountMessage.SignedOutEverywhere,
+                            AccountMessage.DeviceSignedOut,
+                            AccountMessage.KeyRevoked,
+                            -> BannerTone.Info
+                        },
+                    ),
+                )
+            }
+        }
     }
 
     SessionsScreen(

@@ -53,8 +53,6 @@ internal class RateLimitInterceptor(
     private val isAuthenticated: () -> Boolean,
     /** Invoked when a call has to wait, for logging/metrics. */
     private val onThrottled: (path: String, waitedMillis: Long) -> Unit = { _, _ -> },
-    /** Invoked on every completed response, for surfacing state to the UI. */
-    private val onObserved: (RateLimitSnapshot) -> Unit = {},
 ) : Interceptor {
 
     /** Per-route sliding windows. Keyed by the normalised path. */
@@ -73,9 +71,7 @@ internal class RateLimitInterceptor(
         })
         check(waited >= 0)
 
-        val response = chain.proceed(request)
-        response.toSnapshotOrNull()?.let(onObserved)
-        return response
+        return chain.proceed(request)
     }
 
     /**
@@ -208,38 +204,4 @@ private class SlidingWindow(rule: RateLimitRule) {
         val waitMillis = TimeUnit.NANOSECONDS.toMillis(freeAt - now) + 1
         return waitMillis.coerceAtLeast(1L)
     }
-}
-
-/**
- * Rate-limit state parsed from a single response, kept for the UI layer.
- *
- * The server also reports its own view of the budget through headers. When they
- * are present they win over the local guess, because only the server knows about
- * traffic from other devices or a different build on the same IP.
- */
-data class RateLimitSnapshot(
-    val requestPath: String,
-    /** Requests still allowed in the current window, when the server reports it. */
-    val remaining: Int?,
-    /** Unix seconds at which the current window resets, when reported. */
-    val resetAtEpochSeconds: Long?,
-    /** Seconds to wait, present on `429` responses. */
-    val retryAfterSeconds: Long?,
-    val isLimited: Boolean,
-)
-
-private fun Response.toSnapshotOrNull(): RateLimitSnapshot? {
-    val remaining = header("X-RateLimit-Remaining")?.toIntOrNull()
-    val reset = header("X-RateLimit-Reset")?.toLongOrNull()
-    val retryAfter = header("Retry-After")?.toLongOrNull()
-
-    if (remaining == null && reset == null && retryAfter == null && code != 429) return null
-
-    return RateLimitSnapshot(
-        requestPath = RateLimitRegistry.normalize(request.url.encodedPath),
-        remaining = remaining,
-        resetAtEpochSeconds = reset,
-        retryAfterSeconds = retryAfter,
-        isLimited = code == 429,
-    )
 }

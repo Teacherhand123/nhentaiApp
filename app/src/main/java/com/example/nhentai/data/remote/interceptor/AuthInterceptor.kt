@@ -33,16 +33,29 @@ internal class AuthInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
 
-        // The session endpoints identify the caller by refresh token instead, and
+        // Reading the session list authenticates by refresh token instead, and
         // sending an Authorization header alongside it would be ambiguous.
-        val isSessionEndpoint = original.url.encodedPath.contains("/auth/sessions")
+        //
+        // *Only* reading it. This used to test the path alone, which caught
+        // `DELETE /auth/sessions/{id}` as well -- and that is a different
+        // operation with a different credential: revoking one device is
+        // authorised by the user token, and the request carries no refresh-token
+        // header at all. Stripping Authorization from it left the request with no
+        // credential of any kind, so signing another device out could only ever
+        // answer 401.
+        //
+        // The method is what distinguishes the two, so the method is what the test
+        // uses. `GET` is the only session request that authenticates by refresh
+        // token; anything else under the same path keeps the usual user token.
+        val isSessionListing = original.method == "GET" &&
+            original.url.encodedPath.contains("/auth/sessions")
 
         val request = original.newBuilder()
             .header("User-Agent", userAgent)
             .header("Accept", "application/json")
             .header("Accept-Language", acceptLanguage)
             .apply {
-                if (isSessionEndpoint) return@apply
+                if (isSessionListing) return@apply
 
                 accessToken()?.let { token ->
                     header("Authorization", "User $token")

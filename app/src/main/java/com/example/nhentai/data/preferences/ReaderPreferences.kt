@@ -3,7 +3,6 @@ package com.example.nhentai.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -24,19 +23,19 @@ private val Context.readerDataStore: DataStore<Preferences> by preferencesDataSt
 /** Settings that affect the reader. */
 data class ReaderSettings(
     /**
-     * Only warm the disk cache while on Wi-Fi.
-     *
-     * Prefetching on mobile data trades the user's traffic for a smoother scroll,
-     * which is not a call to make on their behalf. Default on.
-     */
-    val prefetchOnWifiOnly: Boolean = true,
-    /**
      * How many pages ahead to warm.
      *
      * `0` disables prefetching entirely rather than meaning "warm the page you
      * are on" -- `PagePrefetcher` returns early on anything `<= 0`, and the
      * settings screen renders that value as an explicit "off" rather than as a
      * count of zero pages.
+     *
+     * Applies on whatever connection is in use. There used to be a separate
+     * "Wi-Fi only" switch, but with it on, the count said nothing about what
+     * actually happened on mobile data: the chips read 3 while the reader
+     * prefetched nothing. One control that always describes the outcome beats
+     * two that can contradict each other, and a reader who wants to spend no
+     * traffic on prefetching picks `0`.
      */
     val prefetchPageCount: Int = 1,
 )
@@ -45,8 +44,8 @@ data class ReaderSettings(
  * Reads and writes reader settings.
  *
  * Backed by DataStore rather than `SharedPreferences` because the values are read
- * from a composable and must be observable: flipping the Wi-Fi-only switch has to
- * take effect without a restart.
+ * from a composable and must be observable: changing the page count has to take
+ * effect without a restart.
  */
 @Singleton
 class ReaderPreferences @Inject constructor(
@@ -63,21 +62,15 @@ class ReaderPreferences @Inject constructor(
         }
         .map { prefs ->
             ReaderSettings(
-                prefetchOnWifiOnly = prefs[KEY_WIFI_ONLY] ?: true,
                 prefetchPageCount = prefs[KEY_PREFETCH_COUNT] ?: 1,
             )
         }
-
-    suspend fun setPrefetchOnWifiOnly(enabled: Boolean) {
-        dataStore.edit { it[KEY_WIFI_ONLY] = enabled }
-    }
 
     suspend fun setPrefetchPageCount(count: Int) {
         dataStore.edit { it[KEY_PREFETCH_COUNT] = count.coerceIn(MIN_PREFETCH, MAX_PREFETCH) }
     }
 
     private companion object {
-        val KEY_WIFI_ONLY = booleanPreferencesKey("prefetch_wifi_only")
         val KEY_PREFETCH_COUNT = intPreferencesKey("prefetch_page_count")
 
         const val MIN_PREFETCH = 0

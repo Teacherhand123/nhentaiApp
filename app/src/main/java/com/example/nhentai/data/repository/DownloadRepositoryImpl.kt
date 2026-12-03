@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.example.nhentai.data.download.DownloadEvent
 import com.example.nhentai.data.download.DownloadEvents
 import com.example.nhentai.data.download.MangaDownloadWorker
 import com.example.nhentai.data.download.ServerReachability
@@ -18,7 +19,6 @@ import com.example.nhentai.data.local.download.DownloadMetaStore
 import com.example.nhentai.data.local.download.DownloadPaths
 import com.example.nhentai.data.local.download.DownloadTitle
 import com.example.nhentai.data.local.download.deleteGallery
-import com.example.nhentai.data.local.download.isComplete
 import com.example.nhentai.data.local.download.totalDownloadedBytes
 import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.storage.QuotaCheck
@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -342,14 +343,26 @@ class DownloadRepositoryImpl @Inject constructor(
         // noticeable in the good one, and lets this return a real error.
         if (!reachability.isReachable()) {
             Log.w(TAG, "not queueing $galleryId: server unreachable")
-            // A plain IOException rather than a typed failure, and that is
-            // deliberate: the UI's job is to say "cannot reach the server", and
-            // it decides that from the *exception type* -- a ConnectException or
-            // SocketException is already what this path produces further down.
-            // The text here is a developer-facing hint that never reaches a
-            // screen; see `Throwable.toDownloadMessage` in DetailViewModel.
+            // `SocketTimeoutException`, not a plain `IOException`.
+            //
+            // The UI decides how to word this from the *exception type*; see
+            // `Throwable.toDownloadMessage` in DetailViewModel. A bare
+            // `IOException` matches none of the four connectivity subtypes it
+            // looks for, so this path -- the one that exists precisely to say
+            // "cannot reach the server" -- was the one case that fell through to
+            // the generic "could not start the download" wording.
+            //
+            // The alternative, widening the UI's `when` to catch any `IOException`,
+            // was rejected: it would make a serialisation fault or a full disk read
+            // as a network problem. The narrowing there is deliberate, so the
+            // exception thrown here has to fit it.
+            //
+            // `SocketTimeoutException` is the honest one of the four: the probe gave
+            // up waiting on a route that answered nothing. It is also already the
+            // type this path produces further down, once the probe is removed and
+            // the real request times out.
             return@withContext Result.failure(
-                IOException("Server unreachable \u2014 check your connection or proxy"),
+                SocketTimeoutException("Server unreachable \u2014 check your connection or proxy"),
             )
         }
 
@@ -423,7 +436,11 @@ class DownloadRepositoryImpl @Inject constructor(
             // Signals here rather than from the worker: this is the moment the
             // card should appear, and the worker may not start for minutes if the
             // network constraint is unmet.
-            events.emit()
+            //
+            // The banner goes up now for the same reason. A download queued behind
+            // an unmet network constraint has no other acknowledgement -- the card
+            // is on a screen the user may have already left.
+            events.emit(DownloadEvent.Started(galleryId))
         }.onFailure { Log.w(TAG, "could not queue $galleryId", it) }
     }
 
@@ -457,7 +474,10 @@ class DownloadRepositoryImpl @Inject constructor(
             // user asked for.
             paths.deleteGallery(galleryId)
             notifyDiskChanged()
-            events.emit()
+            // Announced so a queued "started" notice does not stand as the last
+            // word on a download the user stopped. Worded as something that
+            // happened rather than as a fault -- see [DownloadEvent.Cancelled].
+            events.emit(DownloadEvent.Cancelled(galleryId))
         }
     }
 

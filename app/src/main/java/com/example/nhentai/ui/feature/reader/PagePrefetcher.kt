@@ -3,6 +3,7 @@ package com.example.nhentai.ui.feature.reader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -12,7 +13,6 @@ import coil3.request.Disposable
 import coil3.request.ImageRequest
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
-import com.example.nhentai.util.isOnWifi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -68,23 +68,23 @@ fun PagePrefetcher(
     // debouncing but was not: keying on the value meant it restarted on every
     // change and copied the new index straight through, so the effect below ran
     // once per page crossed.
+    //
+    // The index reaches the flow through `rememberUpdatedState`, not as the
+    // parameter directly. `snapshotFlow` records the snapshot reads made inside
+    // its lambda; reading a captured `Int` records nothing, because the parameter
+    // is read at the call site (in the parent) rather than here. A flow over that
+    // Int emitted its one initial value and then never again, so only the pages
+    // ahead of wherever the reader opened were ever warmed. Reading the `State`
+    // returned by `rememberUpdatedState` inside the lambda is a real snapshot
+    // read, so every change to the index re-emits -- and the effect itself stays
+    // keyed without the index, which is what keeps it from restarting.
+    val index by rememberUpdatedState(currentIndex)
     LaunchedEffect(pages, settings, context) {
         if (pages.isEmpty() || settings.prefetchPageCount <= 0) return@LaunchedEffect
 
-        // Respect the user's data plan: prefetching is a "nice to have" that is
-        // not worth spending someone's mobile traffic on without consent.
-        val onWifi = context.isOnWifi()
-        if (settings.prefetchOnWifiOnly && !onWifi) {
-            android.util.Log.d(
-                "PagePrefetcher",
-                "skipped: not on Wi-Fi (wifiOnly=${settings.prefetchOnWifiOnly}, onWifi=$onWifi)",
-            )
-            return@LaunchedEffect
-        }
-
         val imageLoader = SingletonImageLoader.get(context)
 
-        snapshotFlow { currentIndex }
+        snapshotFlow { index }
             .debounce(PREFETCH_DEBOUNCE_MS)
             .collectLatest { settledIndex ->
                 // Only forward. Scrolling up is rarer, and prefetching both
@@ -94,7 +94,7 @@ fun PagePrefetcher(
 
                 android.util.Log.d(
                     "PagePrefetcher",
-                    "prefetching ${range.first}..${range.last} (of ${pages.size}), onWifi=$onWifi",
+                    "prefetching ${range.first}..${range.last} (of ${pages.size})",
                 )
 
                 val inFlight = mutableListOf<Disposable>()

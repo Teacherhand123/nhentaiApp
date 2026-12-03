@@ -73,9 +73,26 @@ fun SettingsSectionRoute(
     val readerSettings by readerPreferences.settings
         .collectAsStateWithLifecycle(initialValue = ReaderSettings())
 
-    // The same instances MainActivity renders from: both resolve against the
-    // activity's ViewModelStore, so changing the accent here redraws the whole app
-    // rather than only this screen.
+    // These are *not* the instances MainActivity renders from, and it is worth
+    // being precise about why the accent still changes app-wide.
+    //
+    // `hiltViewModel()` resolves against the nearest `ViewModelStoreOwner`, which
+    // inside a `NavHost` destination is that destination's `NavBackStackEntry`.
+    // So this composable gets its own `ThemeViewModel` and `LanguageViewModel`,
+    // distinct from the ones `MainActivity` holds outside the `NavHost` -- where
+    // the owner is the activity.
+    //
+    // An earlier comment here claimed the opposite, that both resolve against the
+    // activity's store. That is false, and it hid the actual mechanism: the two
+    // instances are kept in step by the *DataStore* they both read, not by being
+    // the same object. `setAccent` writes `ThemePreferences`; every collector of
+    // `preferences.settings` is notified, including the activity-scoped one that
+    // draws the theme above the navigation graph. That is what redraws the app.
+    //
+    // Reading from a screen-scoped instance is still the right thing here -- the
+    // values are identical because the source is -- but nothing should be built on
+    // the assumption that writing to one reaches the other's fields. Only the
+    // shared store guarantees that.
     val themeSettings by themeViewModel.settings.collectAsStateWithLifecycle()
     val language by languageViewModel.language.collectAsStateWithLifecycle()
 
@@ -164,9 +181,6 @@ fun SettingsSectionRoute(
                 onThemeModeChange = themeViewModel::setMode,
                 onNeutralSurfacesChange = themeViewModel::setNeutralSurfaces,
                 onLanguageChange = languageViewModel::setLanguage,
-                onPrefetchOnWifiOnlyChange = { enabled ->
-                    scope.launch { readerPreferences.setPrefetchOnWifiOnly(enabled) }
-                },
                 onPrefetchPageCountChange = { count ->
                     scope.launch { readerPreferences.setPrefetchPageCount(count) }
                 },

@@ -115,6 +115,35 @@ class NhentaiApiMockTest {
     }
 
     @Test
+    fun `listing sessions authenticates by refresh token and omits the user token`() = runTest {
+        server.enqueue(jsonResponse("[]"))
+
+        api.getSessions(refreshToken = "test-refresh-token")
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("test-refresh-token", request.getHeader("x-refresh-token"))
+        // Both credentials on one request would be ambiguous, and the endpoint
+        // documents that it reads the refresh token.
+        assertNull(request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun `revoking a session still carries the user token`() = runTest {
+        server.enqueue(jsonResponse("{}"))
+
+        api.revokeSession("session-1")
+
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/v2/auth/sessions/session-1", request.path)
+        // This is the regression. The interceptor used to skip Authorization for
+        // any path containing `/auth/sessions`, which caught this DELETE as well;
+        // the request then carried neither header and could only answer 401.
+        assertEquals("User test-access-token", request.getHeader("Authorization"))
+    }
+
+    @Test
     fun `signed in sends the token with the User prefix`() = runTest {
         server.enqueue(jsonResponse(CONFIG_BODY))
 

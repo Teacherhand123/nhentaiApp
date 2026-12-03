@@ -63,12 +63,19 @@ import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
 /**
- * Home screen: a two-column grid of galleries with a Latest / Popular switch and
- * explicit page navigation.
+ * Home screen: a two-column grid of galleries with explicit page navigation and a
+ * filter sheet in the header.
  *
  * There is deliberately no top app bar and no infinite scrolling — the grid starts
  * under the status bar, and each page is fetched on demand so the user always
  * knows where they are in the catalogue.
+ *
+ * The header is two round buttons -- filter and search -- rather than a row of
+ * sort chips. Sort used to be a Latest / Popular switch up here, and then a set of
+ * chips; both competed for width with the search control on a phone, and the
+ * chips ended up clipped at 27dp. Every part of the query now lives in
+ * `FeedFilterSheet`, behind one button that says nothing about its own state, so
+ * the header has a fixed width however much is filtered.
  */
 @Composable
 fun HomeRoute(

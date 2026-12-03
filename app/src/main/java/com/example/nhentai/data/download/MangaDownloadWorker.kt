@@ -116,7 +116,7 @@ class MangaDownloadWorker @AssistedInject constructor(
             // to finish or remove it -- so one is written from what the folder
             // alone can say.
             ensureDescribable(galleryId)
-            events.emit()
+            events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
             return@withContext Result.failure()
         }
 
@@ -133,12 +133,17 @@ class MangaDownloadWorker @AssistedInject constructor(
             if (error.isConnectivityFailure()) {
                 Log.w(TAG, "server unreachable, not retrying gallery $galleryId")
                 ensureDescribable(galleryId)
-                events.emit()
+                events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
                 return@withContext Result.failure()
             }
-            val result = retryOrFail()
-            events.emit()
-            return@withContext result
+            // Only a final failure is announced. A `retry` will run again, and
+            // telling the user it broke while it is still being retried would be
+            // reporting a decision nobody has made yet.
+            val givingUp = runAttemptCount + 1 >= MAX_ATTEMPTS
+            events.emit(
+                DownloadEvent.Failed(galleryId, unreachable = false).takeIf { givingUp },
+            )
+            return@withContext retryOrFail()
         }
 
         // Work out what is still missing before publishing anything.
@@ -189,9 +194,9 @@ class MangaDownloadWorker @AssistedInject constructor(
         if (outcome.failedPages.isEmpty()) {
             writeMeta(galleryId, detail, complete = true)
             Log.d(TAG, "gallery $galleryId complete")
-            // Wakes the progress poller so the card stops showing this gallery as
-            // running. Nothing is announced to the user.
-            events.emit()
+            // The one outcome the user cannot learn any other way: they are very
+            // likely not on the downloads screen by the time this lands.
+            events.emit(DownloadEvent.Completed(galleryId))
             Result.success()
         } else {
             Log.w(
@@ -219,7 +224,7 @@ class MangaDownloadWorker @AssistedInject constructor(
                 // requests. The download stops here and waits to be resumed by
                 // hand from the downloads screen.
                 Log.w(TAG, "gallery $galleryId: giving up until the server is reachable")
-                events.emit()
+                events.emit(DownloadEvent.Failed(galleryId, unreachable = true))
                 Result.failure()
             } else {
                 // Some pages failing is worth another run: the ones that succeeded
@@ -228,8 +233,13 @@ class MangaDownloadWorker @AssistedInject constructor(
                 // `Result.Failure` is internal to WorkManager, so the decision is
                 // made on the same condition `retryOrFail` uses rather than by
                 // inspecting the returned value.
-                events.emit()
-                if (runAttemptCount + 1 >= MAX_ATTEMPTS) Result.failure() else Result.retry()
+                val givingUp = runAttemptCount + 1 >= MAX_ATTEMPTS
+                // Announced only when this run is the last one; see the note in
+                // the detail-loading path above.
+                events.emit(
+                    DownloadEvent.Failed(galleryId, unreachable = false).takeIf { givingUp },
+                )
+                if (givingUp) Result.failure() else Result.retry()
             }
         }
     }

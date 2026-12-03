@@ -66,7 +66,3 @@ data class DownloadTag(
  * presence of fields.
  */
 const val CURRENT_SCHEMA_VERSION = 1
-
-/** True when every page of the gallery is on disk. */
-val DownloadMeta.isComplete: Boolean
-    get() = downloadedPages >= pageCount && pageCount > 0

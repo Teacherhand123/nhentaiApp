@@ -14,9 +14,8 @@ import java.io.IOException
  * # Scope
  *
  * Only requests that actually carried a user token are retried. A 401 on a request
- * authenticated with the build's API key means that key is bad, and refreshing
- * would not help; a 401 on a request carrying nothing means the endpoint needs
- * auth, which the user can resolve by signing in.
+ * carrying nothing means the endpoint needs auth, which refreshing cannot supply --
+ * the user has to sign in. (There is no API key any more; see `AuthInterceptor`.)
  *
  * # Loop safety
  *
