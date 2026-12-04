@@ -581,6 +581,11 @@ The About section carries the running version and a check for a newer release. N
 happens until the check is tapped: opening Settings costs no request and no GitHub
 quota, and declining the offered update starts no download.
 
+The check also waits on a permission. On a device that has not yet allowed this app to
+install packages, tapping it opens the system's "install unknown apps" page first and
+sends nothing until the user comes back having switched it on — see [The permission is
+asked for before the check](#the-permission-is-asked-for-before-the-check-not-after-the-download).
+
 ### Where the version comes from
 
 `GET https://api.github.com/repos/Teacherhand123/nhentaiApp/releases/latest`.
@@ -602,6 +607,33 @@ with no arithmetic relationship to `1.1.0`.
 Equal versions are not an update, so a release already published for the running build
 is not offered forever. A tag that cannot be parsed is never offered.
 
+### The permission is asked for before the check, not after the download
+
+"Allow installs from this app" is a prerequisite of the check, not of the install.
+
+Asking at the point of installing meant the user found out late and expensively: tap
+check, wait for GitHub, accept the offer, watch several megabytes arrive, and only then
+be told to go and flip a system switch — with the download sitting on disk for a retry
+that might never come. Checking `canRequestPackageInstalls()` first makes the toggle the
+price of *knowing* a release exists, and the request is never sent on a device that
+would refuse the result.
+
+**There is no system dialog to pop.** `ACTION_MANAGE_UNKNOWN_APP_SOURCES` opens a page
+in Settings with a per-app switch; nothing can present a modal "allow this?" prompt. So
+the flow is: the tap opens that page, the row reports `AwaitingInstallPermission` while
+the user is away, and coming back is what resumes the check.
+
+That last step is the part worth being precise about. The resume effect fires on *every*
+return to the screen — a tab switch, waking the device — so the view model only acts on
+`AwaitingInstallPermission`. Backing out of Settings without granting drops to idle and
+reports it: a tap that opened a page and then silently did nothing would be worse than
+the check it declined to run.
+
+`UpdateState.NeedsInstallPermission` still exists for the late path. A permission revoked
+between the check and the install, or a ROM that hides the toggle from the first check
+while the installer still refuses, ends there — with the file already downloaded, the
+only useful action is opening the same page again.
+
 ### Installing
 
 Android forbids silent installs, so the app downloads the APK and then hands it to the
@@ -613,9 +645,10 @@ complete, so a file that exists is a file that is whole.
 - A `FileProvider` exposes exactly that one directory. The installer runs in another
 process and could not otherwise read a file this app owns, and the read grant travels
 with the intent.
-- `REQUEST_INSTALL_PACKAGES` is declared, and `canRequestPackageInstalls()` is checked
-before launching: since Android 8 the installer refuses silently otherwise, offering
-the user nothing to act on.
+- `REQUEST_INSTALL_PACKAGES` is still declared in the manifest, and `canRequestPackageInstalls()`
+is checked again immediately before launching: the permission can be revoked between
+the check and the install, and since Android 8 the installer refuses silently when it
+is missing -- offering the user nothing to act on.
 
 ### Cleaning up
 
@@ -713,6 +746,20 @@ better than a notice nobody sees.
 `show` is suspending and returns when the banner leaves the screen, matching
 `SnackbarHostState.showSnackbar`. That is what let the migration be a change of
 plumbing rather than of behaviour: every call site's `LaunchedEffect` kept its shape.
+
+### An effect with no collector is silent, and a channel hides it
+
+The update row's reports — "already up to date", a failed download, a blocked install —
+were emitted into `UpdateViewModel.effects` from the day they were written and nothing
+ever subscribed. `Channel` buffers, so the sends succeeded, nothing threw, and every one
+of those messages was dropped. The row's state still changed, which is why the feature
+looked like it worked; what was missing was the announcement beside it.
+
+It was found while adding a fourth message to that enum, not by a test, and the lesson
+is the one the `LocalBannerQueue` note above already makes in the other direction: a
+queue with no default is an error at composition time, but a *channel* with no collector
+is silence at runtime. The two failure modes look identical from the user's seat and
+only one of them is prevented by the type system.
 
 ---
 

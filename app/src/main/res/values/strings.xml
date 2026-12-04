@@ -185,6 +185,9 @@
     <string name="settings_update_installer_desc">Follow the system prompt to finish</string>
     <string name="settings_update_need_permission">Allow installs from this app</string>
     <string name="settings_update_need_permission_desc">Tap to open the setting, then try again</string>
+    <!-- The permission is asked for *before* the check, not after the download. -->
+    <string name="settings_update_need_permission_first">Needed before checking. Turn it on, then come back.</string>
+    <string name="settings_update_permission_declined">Update check cancelled — this app needs permission to install.</string>
     <string name="settings_update_failed">Update check failed</string>
     <string name="settings_update_dialog_title">Update to %1$s?</string>
     <string name="settings_update_dialog_body">The download starts only if you continue. The installer opens when it finishes.</string>

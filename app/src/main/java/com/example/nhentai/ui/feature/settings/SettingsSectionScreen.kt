@@ -148,6 +148,40 @@ fun SettingsSectionRoute(
         }
     }
 
+    // The update row's own reports, which had no collector at all until now:
+    // `UpdateMessage` was emitted into a channel nothing subscribed to, so
+    // "already up to date" and a failed download were both silent.
+    val updateMessages = updateMessageTexts()
+    LaunchedEffect(updateViewModel, updateMessages, banners) {
+        updateViewModel.effects.collect { message ->
+            banners.show(
+                BannerMessage(
+                    text = updateMessages.getValue(message),
+                    tone = when (message) {
+                        // A refusal of permission is the user's own decision, not
+                        // a fault; the two failures are the only errors here.
+                        UpdateMessage.InstallPermissionDeclined,
+                        UpdateMessage.AlreadyUpToDate,
+                        -> BannerTone.Info
+
+                        UpdateMessage.DownloadFailed,
+                        UpdateMessage.InstallBlocked,
+                        -> BannerTone.Error
+                    },
+                ),
+            )
+        }
+    }
+
+    // The check waits for the system "install unknown apps" page, so the return
+    // from it is what resumes the check. Guarded inside the view model rather than
+    // here: this effect fires on every resume, including a tab switch, and only
+    // the state left by the permission page may start a request.
+    LifecycleResumeEffect(updateViewModel) {
+        updateViewModel.onReturnedFromPermissionSettings()
+        onPauseOrDispose { }
+    }
+
     // Sizes are re-measured on every return rather than held from first composition:
     // the user may have been downloading, reading, or clearing something in another
     // tab, and a storage screen showing yesterday's numbers is worse than no numbers.
@@ -230,4 +264,18 @@ private fun storageMessageTexts(): Map<StorageMessage, String> = mapOf(
     StorageMessage.ProgressCleared to stringResource(R.string.storage_msg_progress_cleared),
     StorageMessage.DownloadsDeleted to stringResource(R.string.storage_msg_downloads_deleted),
     StorageMessage.DeleteDownloadsFailed to stringResource(R.string.storage_err_delete_downloads),
+)
+
+/**
+ * Turns each [UpdateMessage] into the text for its banner.
+ *
+ * Same shape and same reason as [storageMessageTexts].
+ */
+@Composable
+private fun updateMessageTexts(): Map<UpdateMessage, String> = mapOf(
+    UpdateMessage.AlreadyUpToDate to stringResource(R.string.settings_update_uptodate),
+    UpdateMessage.DownloadFailed to stringResource(R.string.settings_update_failed),
+    UpdateMessage.InstallBlocked to stringResource(R.string.settings_update_need_permission),
+    UpdateMessage.InstallPermissionDeclined to
+        stringResource(R.string.settings_update_permission_declined),
 )

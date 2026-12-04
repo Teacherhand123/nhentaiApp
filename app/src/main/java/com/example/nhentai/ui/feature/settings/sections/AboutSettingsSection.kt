@@ -140,6 +140,19 @@ private fun UpdateRow(
             },
         )
 
+        // Waiting on the system page the tap just opened.
+        //
+        // Shown rather than left at Checking: the request has not started and will
+        // not start until the user comes back having granted the toggle, and a row
+        // that spun forever would describe a request that is not happening. Tapping
+        // it reopens the page, for a user who closed it by accident.
+        UpdateState.AwaitingInstallPermission -> SettingsRow(
+            title = stringResource(R.string.settings_update_need_permission),
+            icon = Icons.Outlined.Refresh,
+            description = stringResource(R.string.settings_update_need_permission_first),
+            onClick = onOpenInstallPermission,
+        )
+
         is UpdateState.Downloading -> DownloadRow(
             update = state.update,
             fraction = state.fraction,

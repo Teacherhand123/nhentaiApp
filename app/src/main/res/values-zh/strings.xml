@@ -183,6 +183,8 @@
     <string name="settings_update_installer_desc">请按系统提示完成安装</string>
     <string name="settings_update_need_permission">请允许本应用安装应用</string>
     <string name="settings_update_need_permission_desc">点击打开设置，然后重试</string>
+    <string name="settings_update_need_permission_first">检查前需要先授予。打开开关后返回。</string>
+    <string name="settings_update_permission_declined">已取消检查更新 — 本应用需要安装权限。</string>
     <string name="settings_update_failed">检查更新失败</string>
     <string name="settings_update_dialog_title">更新到 %1$s？</string>
     <string name="settings_update_dialog_body">只有确认后才会开始下载，下载完成后会自动打开安装界面。</string>

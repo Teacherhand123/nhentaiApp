@@ -37,6 +37,16 @@ sealed interface UpdateState {
     /** A check is in flight. */
     data object Checking : UpdateState
 
+    /**
+     * A check was asked for, but this app may not install packages yet.
+     *
+     * The system's "install unknown apps" page is opened for the user to switch it
+     * on; this state holds the screen in the meantime so it is clear the check is
+     * waiting on them rather than ignoring the tap. It survives the trip to
+     * Settings and back -- `onReturnedFromPermissionSettings` is what leaves it.
+     */
+    data object AwaitingInstallPermission : UpdateState
+
     /** The running build is current. */
     data object UpToDate : UpdateState
 
@@ -79,6 +89,16 @@ enum class UpdateMessage {
     AlreadyUpToDate,
     DownloadFailed,
     InstallBlocked,
+
+    /**
+     * The check stopped because installing is not allowed.
+     *
+     * Announced rather than left silent: the user tapped a row, a system page
+     * appeared, and if they backed out of it without granting anything the row is
+     * simply idle again. A banner is what makes that a reported outcome instead of
+     * a tap that appeared to do nothing.
+     */
+    InstallPermissionDeclined,
 }
 
 /**
@@ -109,13 +129,83 @@ class UpdateViewModel @Inject constructor(
     private var job: Job? = null
 
     /**
-     * Asks GitHub for the latest release.
+     * Asks GitHub for the latest release -- once the app is allowed to install.
+     *
+     * # Why the permission comes first
+     *
+     * Finding a release this app cannot install is not useful, and the previous
+     * order made the user discover that at the end: check, download several
+     * megabytes, and only then be told to go and flip a system switch. Asking for
+     * the permission up front means a granted toggle is the price of the check
+     * rather than the price of the install, and the download never starts on a
+     * device that would refuse the result.
+     *
+     * Nothing is sent while waiting. Returning from the system page calls
+     * [onReturnedFromPermissionSettings], which is the only thing that resumes
+     * this -- so a user who backs out without granting simply gets an idle row.
      *
      * Safe to call repeatedly: a new call cancels whatever was in flight, so
      * tapping the button while a download runs replaces it rather than stacking
      * two downloads.
      */
     fun checkForUpdate() {
+        job?.cancel()
+
+        if (!canInstallPackages()) {
+            requestInstallPermission()
+            return
+        }
+
+        startCheck()
+    }
+
+    /**
+     * Called when the screen resumes after the system install-permission page.
+     *
+     * Only acts on [UpdateState.AwaitingInstallPermission], so an ordinary return
+     * to Settings -- switching tabs, waking the screen -- does not start a check
+     * nobody asked for. That guard is the whole difference between "resume" and
+     * "resumed from the permission page".
+     *
+     * A refusal is reported and then dropped: the user declined, and re-asking
+     * from an effect would be reopening the page they just closed.
+     */
+    fun onReturnedFromPermissionSettings() {
+        if (_uiState.value !is UpdateState.AwaitingInstallPermission) return
+
+        if (!canInstallPackages()) {
+            _uiState.value = UpdateState.Idle
+            viewModelScope.launch { _effects.send(UpdateMessage.InstallPermissionDeclined) }
+            return
+        }
+
+        startCheck()
+    }
+
+    /** Opens the per-app "install unknown apps" page and waits there. */
+    private fun requestInstallPermission() {
+        _uiState.value = UpdateState.AwaitingInstallPermission
+
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        // A device without that page (some ROMs hide it) cannot be asked for the
+        // permission, so waiting would hang forever. Falling back to idle lets the
+        // check be retried, and `downloadAndInstall` still reports the block if it
+        // is reached some other way.
+        runCatching { context.startActivity(intent) }.onFailure {
+            _uiState.value = UpdateState.Idle
+        }
+    }
+
+    /** True when this app may hand a package to the installer. */
+    private fun canInstallPackages(): Boolean =
+        context.packageManager.canRequestPackageInstalls()
+
+    /** The network half of a check, once permission is settled. */
+    private fun startCheck() {
         job?.cancel()
         _uiState.value = UpdateState.Checking
 
@@ -196,6 +286,11 @@ class UpdateViewModel @Inject constructor(
      * rather than on the full list.
      */
     fun openInstallPermissionSettings() {
+        // The "granted late" path: the download already finished and the installer
+        // refused. Resuming afterwards must not start a fresh *check* -- the offer
+        // is still on screen and the file is already on disk -- which is why this
+        // deliberately leaves the state alone rather than entering
+        // [UpdateState.AwaitingInstallPermission].
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
             data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
