@@ -13,7 +13,9 @@ Browsing, filtering and offline reading are complete:
   page count, upload age and sort order. The filter persists between launches.
 - **Search** — the site's own query syntax, parsed and colour-coded locally so a
   malformed term is pointed at rather than silently returning nothing. Typing never
-  spends a request; a query runs when the keyboard's search key is pressed.
+  spends a request; a query runs when the keyboard's search key is pressed. A search
+  **inherits the feed's filter** — see [The search screen inherits the feed's
+  filter](#the-search-screen-inherits-the-feeds-filter).
 - **Gallery detail** — tags grouped by kind, page thumbnails, related galleries.
 - **Reader** — continuous scroll, pinch-to-zoom, prefetching (0–3 pages ahead, see
   [Prefetching](#prefetching)), remembered position, and a tap-to-toggle **immersive
@@ -26,6 +28,9 @@ Browsing, filtering and offline reading are complete:
   Chinese, and a manually triggered **update check**.
 - **In-app notifications** — transient messages from every screen, downloads
   included, are announced by the same capsule banner dropping in from the top.
+- **Loading states** — the gallery grid and the detail screen fill with placeholders
+  rather than a spinner, and only if the data takes longer than 200 ms. See
+  [Loading states](#loading-states-are-skeletons-and-they-are-late-on-purpose).
 
 Bottom bar order is Home → Favourites → Downloads → Settings.
 
@@ -113,7 +118,7 @@ thing worth carrying across a device, and none of them identifies the user.
 ```bash
 ./gradlew assembleDebug          # debug build
 ./gradlew assembleRelease        # signed release build
-./gradlew testDebugUnitTest      # 141 unit tests
+./gradlew testDebugUnitTest      # 155 unit tests
 ```
 
 ---
@@ -137,6 +142,55 @@ Preferences DataStore (settings, reading progress, tokens), and the only queries
 made are single-key lookups — a table with a schema to migrate would earn nothing.
 Lists are paged explicitly rather than through Paging 3, because the API is offset-paged
 and an endless scroll would shift the window between requests and repeat entries.
+
+### Loading states are skeletons, and they are late on purpose
+
+The gallery grid and the gallery detail screen both answer a pending request with
+placeholder shapes rather than a centred spinner. A spinner sits in the middle of
+nothing, says "working" without saying *what* is coming, and then has the real content
+lay itself out around it — which is a visible reflow at the moment it disappears.
+Placeholders that already sit where the content will go make that arrival a replacement.
+
+**They appear only after 200 ms.** A skeleton drawn immediately is visible on every
+fast load and gone a frame later, which is a flash of grey more distracting than the
+emptiness it covered. `SKELETON_DELAY_MS` therefore keeps it out of the way whenever the
+data beats it, so a fast load behaves exactly as it did before skeletons existed. One
+constant, shared by both screens: a skeleton that arrives after 200 ms on one screen and
+300 ms on the other reads as two apps rather than one that is loading.
+
+**No shimmer.** A light sweeping across the blocks is continuous motion competing with
+whatever is actually animating (on the detail screen, the cover growing out of the
+tapped card), and on a load that takes several seconds it becomes the thing the eye
+settles on.
+
+#### The skeleton shares the grid, rather than replacing it
+
+The first version drew its own `LazyVerticalGrid` and the screens selected between it
+and the real grid with a `when` branch. Those are two different grid instances, so the
+swap destroyed one and built the other — and a freshly built lazy grid measures at
+nothing for its first frame. The whole page slid upward and dropped back into place at
+the exact moment the data arrived, which is the jump the skeleton existed to prevent.
+
+`gallerySkeletonItems()` is therefore a `LazyGridScope` extension, contributed to the
+*same* grid the cards go in. Only the cells change, so the scroll position, the
+measurements and the padding all survive the swap untouched.
+
+The cell is shaped by the caller's geometry, not by a guess: it reuses `aspectRatio`
+with `Gallery.heightToWidthRatio`'s own fallback (1.4) and reproduces the card's 6 dp
+gap, 2 dp side padding and two-line title. A cell taller or shorter than a card would
+shift every row below it at the swap.
+
+#### Both a first load and a page jump
+
+A page jump used to keep the previous page's grid on screen while the request was in
+flight, on the grounds that collapsing to a spinner threw the layout away. That reasoning
+did not survive contact with what it actually looked like: the old cards stayed
+interactive, so a tap during the wait opened a gallery from a page the pager had already
+left, and nothing on screen said a new page was coming.
+
+`isPageLoading` and `isLoading` now drive the same skeleton. The list itself is still
+replaced only when the new page arrives — clearing it would empty the grid for the
+duration and leave nothing for the scroll container to measure against.
 
 ### Release builds are minified
 
@@ -194,6 +248,46 @@ Four groups, each optional, composed into a single `/search` query:
 | Sort | *(separate `sort` parameter)* | Newest / Today / This week / This month / All time |
 
 With no terms set the app asks `/galleries` instead, which is the plain listing.
+
+### The search screen inherits the feed's filter
+
+Searching does not start from nothing: the search screen reads the filter Home is
+saved with and applies it to what you type. One panel, one `FeedFilter`, two screens.
+
+**Why inherited rather than a second filter.** A feed narrowed to Chinese, and a search
+from it that quietly widened to every language, is the same screen contradicting
+itself — the user set that filter a moment ago and would read the mixed results as a
+broken search. The funnel on the search screen is the *same* `FeedFilterSheet` Home
+defines, showing the same four groups, so the two cannot drift apart in wording or
+behaviour. `FeedFilterPreferences` is the single owner; the search screen subscribes
+rather than keeping a copy of its own.
+
+**Typed text wins.** The panel's terms are ANDed onto whatever is in the box, but a
+field the user typed by hand is never also contributed by the panel. `language:english`
+typed into the box plus “Chinese” chosen in the panel would otherwise be sent as
+`language:chinese language:english`, which the server reads as an AND of two mutually
+exclusive facts — an empty result, with nothing on screen to explain it. `QueryComposer`
+drops the panel's **whole group** instead, not the individual token: a page range
+compiles to two terms (`pages:>=20 pages:<=50`) that are meant to coexist, and
+dropping one of the pair would silently turn a range into a one-sided bound. A negated
+term does not count as claiming its field either — `-language:english` excludes a
+language rather than choosing one, so “Chinese, and not English” stays expressible.
+
+**Editing here does not change Home.** The panel is inherited, not owned. A search for
+one narrow thing is not a request to narrow the whole feed from now on, so `applyFilter`
+on this screen updates the search in progress and never writes to
+`FeedFilterPreferences`. Leaving the screen discards the edit with the view model.
+
+**Sort follows the same rule.** With the funnel on, its panel *is* the sort control and
+the row of sort chips is not rendered — five options in the panel and five chips beside
+the field would be two controls on one value, disagreeing the moment either was touched.
+Turning the setting off brings the chips back and stops the inherited terms from being
+applied at all.
+
+**One setting, two effects that cannot disagree.** Settings → Personalization → “Filter
+in search”, on by default, decides both whether the funnel button appears and whether
+the conditions are sent. A hidden button over results that were filtered anyway would
+leave no way to see or undo the narrowing.
 
 ### The `uploaded:` parameter is unreliable, and the options reflect that
 
@@ -323,6 +417,11 @@ doubles as the cover — which is what makes the downloads screen work with the 
 Home, Favourites and Downloads all take a pull-to-refresh, through one shared
 `PullToRefresh` wrapper rather than three call sites that could drift apart.
 
+It wraps the skeleton as well as the grid. The skeleton's `LazyVerticalGrid` stays
+scrollable — sixty cells is a full page, so there is genuinely something to scroll to —
+and the drag bubbles to the wrapper once the list is at the top, which is what keeps a
+load that looks stuck recoverable without waiting it out.
+
 On Downloads it is the *only* way to re-read the folders on demand. The saved list used
 to keep a 30-second grace period, which meant leaving the tab and coming back minutes
 later paid for a full rescan — listing every directory, counting every page file,
@@ -415,10 +514,23 @@ are allowed to disagree. Everything the screen displays is decided from `activeQ
 hints do not vanish from under the user's eyes while they are halfway through writing
 their first query.
 
+`activeQuery` is the query that was *sent*, with the inherited filter already folded
+in, so a second field holds the text as typed: `activeTypedQuery`. The two differ
+whenever the funnel contributes a term, and every comparison against the box — “is this
+still being edited”, “is this the same query as last time” — has to use the typed one.
+Comparing against the merged string reports “still editing” forever and re-spends a
+request on every submit.
+
 The submit itself is signalled by a counter in the UI state rather than a boolean. A
 flag would have to be reset, and resetting it from the UI is the kind of two-way write
 that goes wrong the moment two submits land close together. A counter only ever moves
 forward, so "a search happened" arrives as an event.
+
+### The filter this screen searches under
+
+Covered in full under [Feed filtering](#the-search-screen-inherits-the-feeds-filter):
+the panel here is Home's, inherited rather than owned, and what you type is ANDed onto
+it with the typed text winning on any field both of them set.
 
 ### Where the query is typed
 
@@ -455,6 +567,11 @@ Deleting downloads clears the progress for each gallery it removes — the folde
 gone, and an entry pointing at it would reopen a gallery the user never read on a page
 they never reached. Clearing progress on its own is a separate action that leaves every
 file in place, so the two are not duplicates of one another.
+
+Personalization also carries **Filter in search** — whether a search inherits the feed's
+filter. It sits last in that section because it is the only row about a screen other
+than the reader, and it is what decides whether the funnel or the sort chips appear on
+the search screen. See [Feed filtering](#the-search-screen-inherits-the-feeds-filter).
 
 ---
 
@@ -601,7 +718,7 @@ plumbing rather than of behaviour: every call site's `LaunchedEffect` kept its s
 
 ## Tests
 
-`./gradlew testDebugUnitTest` — 141 tests.
+`./gradlew testDebugUnitTest` — 155 tests.
 
 Two things to know before trusting a green run:
 
@@ -617,6 +734,7 @@ Two things to know before trusting a green run:
 | --- | --- |
 | DTOs, URLs, serialisation | field mapping, CDN host resolution, the doubled-extension workaround |
 | Search syntax | the whole grammar, including quoted values and malformed terms |
+| Filter composition | that a typed field beats the panel's, per group; that a negated term claims nothing; that a page range survives whole |
 | Rate limiting | which waits are served and which are released, per-route budgets |
 | Token refresh | that a failed refresh does **not** replay the request |
 | Proof of work | leading-zero-bit boundaries, and a solved nonce re-verifying |

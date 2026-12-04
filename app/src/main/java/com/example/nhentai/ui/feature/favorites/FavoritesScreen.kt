@@ -3,9 +3,9 @@ package com.example.nhentai.ui.feature.favorites
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -15,8 +15,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -40,7 +42,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,11 +50,16 @@ import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
+import com.example.nhentai.ui.component.gallerySkeletonItems
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.component.PullToRefresh
+import com.example.nhentai.ui.component.RoundActionButton
+import com.example.nhentai.ui.component.RoundActionDefaults
+import com.example.nhentai.ui.component.SearchQueryDialog
 import com.example.nhentai.ui.feature.home.GalleryCard
+import com.example.nhentai.ui.feature.home.HomeChrome
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 
@@ -67,7 +73,7 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  */
 @Composable
 fun FavoritesRoute(
-    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     onSignInClick: () -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
@@ -75,6 +81,14 @@ fun FavoritesRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+
+    // Transient UI state, local rather than in the view model: a rotation closing
+    // the dialog is better than restoring one over a list that has since reloaded.
+    //
+    // It is a dialog rather than a permanent field for the same reason as on Home:
+    // a text box in the header would compete with the grid for width, and the query
+    // is written once and read afterwards, not continuously.
+    var showSearchDialog by rememberSaveable { mutableStateOf(false) }
 
     // Scroll drives the bottom bar, exactly as on Home.
     LaunchedEffect(gridState) {
@@ -177,7 +191,29 @@ fun FavoritesRoute(
             onGoToPage = viewModel::goToPage,
             onRefresh = viewModel::refresh,
             onRetry = viewModel::retry,
+            onSearchClick = { showSearchDialog = true },
+            onClearSearch = { viewModel.setQuery("") },
+            // The search button rides with the bottom bar: one fraction, one
+            // animation, the same as on Home.
+            chromeFraction = chrome.fraction,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
+        )
+    }
+
+    if (showSearchDialog) {
+        SearchQueryDialog(
+            // Seeded with whatever is currently narrowing the list, so reopening
+            // the dialog shows the query in force rather than an empty box that
+            // would make the filtered grid below look like a bug.
+            initial = uiState.query,
+            onConfirm = { query ->
+                showSearchDialog = false
+                // Stays on this screen. Unlike Home, there is nowhere further to
+                // push: the whole point here is to find something that is already
+                // saved, and the results belong in the list the button sits over.
+                viewModel.setQuery(query)
+            },
+            onDismiss = { showSearchDialog = false },
         )
     }
 }
@@ -187,7 +223,7 @@ private fun FavoritesContent(
     uiState: FavoritesUiState,
     gridState: LazyGridState,
     onSignInClick: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     onToggle: (Long) -> Unit,
     onFirst: () -> Unit,
     onPrevious: () -> Unit,
@@ -197,6 +233,12 @@ private fun FavoritesContent(
     /** Pull-to-refresh: re-fetches the page the list is showing. */
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
+    /** Opens the query dialog. */
+    onSearchClick: () -> Unit,
+    /** Drops the active query and returns to the unfiltered favourites. */
+    onClearSearch: () -> Unit,
+    /** 1f = shown, 0f = scrolled away. Shared with the bottom bar. */
+    chromeFraction: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -208,6 +250,41 @@ private fun FavoritesContent(
     val statusBarInset = with(density) {
         androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density).toDp()
     }
+
+    // Same geometry as Home's button row, read from the same object rather than
+    // copied: a circle 48dp on one screen and 52dp on another reads as two
+    // different controls.
+    val topOffset = statusBarInset + HomeChrome.TopOverlap
+
+    // Measured, not assumed. The button reports how far down its lower edge lands
+    // and the grid reserves exactly that, so the first card cannot end up under it.
+    var buttonHeight by remember {
+        mutableStateOf(RoundActionDefaults.ButtonSize + HomeChrome.TopOverlap)
+    }
+
+    // Hoisted out of the LazyVerticalGrid so the loading skeleton, which is now
+    // drawn by that same grid, still reads it from one place.
+    //
+    // Copying this expression into the skeleton instead of hoisting it is how the
+    // two would drift apart: `pagerHeight` is measured, so it changes as the pager
+    // lays itself out, and a skeleton with a stale figure would shift the whole
+    // page at the moment the favourites land.
+    val favoritesContentPadding = PaddingValues(
+        start = FAVORITES_GRID_SPACING,
+        end = FAVORITES_GRID_SPACING,
+        // Room for the round search button in the corner.
+        //
+        // The status-bar inset on its own was right while this screen had no
+        // floating control; keeping it now would put the first row of covers under
+        // the button. [buttonHeight] already contains the inset and the gap beneath
+        // it -- the button reports its full offset from the top of the content -- so
+        // adding it here as well would reserve it twice.
+        top = maxOf(statusBarInset + HomeChrome.TopOverlap, buttonHeight),
+        // The scaffold already reserves the bottom bar and the system navigation
+        // area, so only the pager needs extra room -- and it is the pager's
+        // *measured* footprint, not a constant.
+        bottom = pagerHeight + 12.dp,
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         when {
@@ -233,12 +310,6 @@ private fun FavoritesContent(
                 }
             }
 
-            uiState.isLoading -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            }
-
             uiState.error != null && uiState.galleries.isEmpty() -> {
                 Box(
                     Modifier.fillMaxSize().statusBarsPadding(),
@@ -250,6 +321,34 @@ private fun FavoritesContent(
                         description = uiState.error.message,
                         actionLabel = stringResource(R.string.action_retry),
                         onAction = onRetry,
+                    )
+                }
+            }
+
+            // An empty list means one of two very different things once this
+            // screen can be narrowed, and only one of them is fixed by saving
+            // something.
+            //
+            // Without the split, searching for a favourite that does not exist
+            // shows "No favorites yet -- tap the heart on a gallery", which is
+            // advice for a problem the user does not have.
+            uiState.isEmpty && uiState.hasQuery -> {
+                Box(
+                    Modifier.fillMaxSize().statusBarsPadding(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyState(
+                        icon = Icons.Outlined.SearchOff,
+                        title = stringResource(R.string.favorites_no_match_title),
+                        description = stringResource(
+                            R.string.favorites_no_match_desc,
+                            uiState.query,
+                        ),
+                        // The way out is the way back: drop the filter and the
+                        // whole list returns. Clearing through the query store
+                        // rather than locally is what makes that a reload.
+                        actionLabel = stringResource(R.string.favorites_no_match_action),
+                        onAction = onClearSearch,
                     )
                 }
             }
@@ -281,28 +380,38 @@ private fun FavoritesContent(
                         columns = GridCells.Fixed(2),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            // No pill on this screen, so the status-bar inset is
-                            // the only thing kept at the top.
-                            top = statusBarInset,
-                            // The scaffold already reserves the bottom bar and the
-                            // system navigation area, so only the pager needs extra
-                            // room -- and it is the pager's *measured* footprint,
-                            // not a constant.
-                            bottom = pagerHeight + 12.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        // Read from one place so the skeleton, which is drawn by
+                        // this same grid, cannot drift from it.
+                        contentPadding = favoritesContentPadding,
+                        horizontalArrangement = Arrangement.spacedBy(FAVORITES_GRID_SPACING),
+                        verticalArrangement = Arrangement.spacedBy(FAVORITES_GRID_SPACING),
                     ) {
-                        items(uiState.galleries, key = { it.id }) { gallery ->
-                            FavoriteCard(
-                                gallery = gallery,
-                                isUpdating = gallery.id in uiState.updatingIds,
-                                onClick = { bounds, cover -> onGalleryClick(gallery.id, bounds, cover) },
-                                onToggle = { onToggle(gallery.id) },
-                            )
+                        // The skeleton is drawn by this grid rather than by a
+                        // branch above it.
+                        //
+                        // Selecting between two `when` branches would mean two
+                        // different `LazyVerticalGrid` instances, so the swap would
+                        // destroy one grid and build the other -- and a freshly
+                        // built lazy grid measures at nothing for its first frame,
+                        // which reads as the page sliding up and dropping back when
+                        // the favourites arrive.
+                        val showSkeleton = uiState.isLoading || uiState.isPageLoading
+
+                        if (showSkeleton) {
+                            // Blocks where the cards will be, instead of a spinner
+                            // on an empty screen.
+                            gallerySkeletonItems()
+                        } else {
+                            items(uiState.galleries, key = { it.id }) { gallery ->
+                                FavoriteCard(
+                                    gallery = gallery,
+                                    isUpdating = gallery.id in uiState.updatingIds,
+                                    onClick = { bounds, cover, gallery ->
+                                        onGalleryClick(gallery.id, bounds, cover, gallery)
+                                    },
+                                    onToggle = { onToggle(gallery.id) },
+                                )
+                            }
                         }
                     }
                 }
@@ -321,6 +430,47 @@ private fun FavoritesContent(
                 )
             }
         }
+
+        // The search entry point, in the same corner, the same size and the same
+        // treatment as Home's.
+        //
+        // Drawn outside the `when` above and over every branch, deliberately. The
+        // query is a property of the list, and the state where it is most needed is
+        // the one where a search matched nothing -- the user has to be able to
+        // widen or correct it. Inside the populated branch it would vanish exactly
+        // when it was the only thing left to do.
+        //
+        // It also rides with the bottom bar through [chromeFraction], like Home's
+        // row: the same fraction drives the same slide, so the controls on both
+        // screens behave as one system rather than as two that happen to animate.
+        //
+        // Not shown while signed out. There is nothing to search, and a button that
+        // opens a dialog whose results can never appear is worse than no button; the
+        // sign-in prompt below is the way forward there.
+        if (uiState.isSignedIn) {
+            // `end = GRID_SPACING` lines the button up with the cards: the grid
+            // keeps a 12dp margin, and without the same margin here the circle sat
+            // further right than every cover below it.
+            //
+            // No `Row` around it -- there is only one control here, and Home's
+            // spacing was for a pair. `RoundActionButton` already applies
+            // [topOffset] itself.
+            RoundActionButton(
+                icon = Icons.Filled.Search,
+                contentDescription = stringResource(R.string.nav_search),
+                onClick = onSearchClick,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = FAVORITES_GRID_SPACING),
+                visibility = chromeFraction,
+                topOffset = topOffset,
+                onHeightChanged = { buttonHeight = it },
+                // A dot rather than nothing at all: the button looks identical to
+                // Home's otherwise, and this is the only hint that the grid below
+                // it is currently narrowed.
+                showBadge = uiState.hasQuery,
+            )
+        }
     }
 }
 
@@ -337,7 +487,7 @@ private fun FavoritesContent(
 private fun FavoriteCard(
     gallery: Gallery,
     isUpdating: Boolean,
-    onClick: (Rect, Any) -> Unit,
+    onClick: (Rect, Any, Gallery) -> Unit,
     onToggle: () -> Unit,
 ) {
     Box {
@@ -379,6 +529,15 @@ private fun FavoriteCard(
         }
     }
 }
+
+/**
+ * Side margin of the grid, and therefore of the search button above it.
+ *
+ * One name for both because they have to match: a button whose right edge did not
+ * line up with the covers below it read as a layout slip rather than as a control.
+ * Matches Home's `GRID_SPACING` value.
+ */
+private val FAVORITES_GRID_SPACING = 12.dp
 
 /**
  * The failure notices, as text.

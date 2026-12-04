@@ -53,6 +53,20 @@ data class ReaderSettings(
      * a fix. The amount itself lives in the reader, as `DIM_ALPHA`.
      */
     val dimEnabled: Boolean = false,
+    /**
+     * Whether a search also applies the home feed's filter.
+     *
+     * On by default. This governs two things that cannot sensibly disagree: whether
+     * the funnel button appears on the search screen, and whether the inherited
+     * conditions are actually sent. A hidden button over results that were filtered
+     * anyway would leave the user with no way to see or undo it.
+     *
+     * With it on, the search screen has no sort chips of its own -- the funnel's
+     * panel is the sort control, carrying the same five options -- so one value is
+     * set in one place. With it off, the chips come back and the screen behaves as
+     * it did before any of this existed.
+     */
+    val showSearchFilter: Boolean = true,
 )
 
 /**
@@ -79,6 +93,7 @@ class ReaderPreferences @Inject constructor(
             ReaderSettings(
                 prefetchPageCount = prefs[KEY_PREFETCH_COUNT] ?: 1,
                 dimEnabled = prefs[KEY_DIM_ENABLED] ?: false,
+                showSearchFilter = prefs[KEY_SHOW_SEARCH_FILTER] ?: true,
             )
         }
 
@@ -90,9 +105,14 @@ class ReaderPreferences @Inject constructor(
         dataStore.edit { it[KEY_DIM_ENABLED] = enabled }
     }
 
+    suspend fun setShowSearchFilter(enabled: Boolean) {
+        dataStore.edit { it[KEY_SHOW_SEARCH_FILTER] = enabled }
+    }
+
     private companion object {
         val KEY_PREFETCH_COUNT = intPreferencesKey("prefetch_page_count")
         val KEY_DIM_ENABLED = booleanPreferencesKey("dim_enabled")
+        val KEY_SHOW_SEARCH_FILTER = booleanPreferencesKey("show_search_filter")
 
         const val MIN_PREFETCH = 0
         const val MAX_PREFETCH = 3

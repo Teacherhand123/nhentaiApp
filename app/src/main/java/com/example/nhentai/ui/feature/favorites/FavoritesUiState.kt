@@ -14,7 +14,14 @@ data class FavoritesUiState(
     val totalPages: Int = 1,
     val galleries: List<Gallery> = emptyList(),
     val isLoading: Boolean = true,
-    /** True while jumping to a page, so the grid keeps the old list visible. */
+    /**
+     * True while jumping to a page.
+     *
+     * Drives the skeleton, exactly as [isLoading] does for a first load. The grid is
+     * about to show a different page, so the old cards must not stay tappable while
+     * the request is in flight. [galleries] is replaced only when the new page
+     * arrives.
+     */
     val isPageLoading: Boolean = false,
     /**
      * True while a pull-to-refresh is in flight.
@@ -35,7 +42,19 @@ data class FavoritesUiState(
     val isSignedIn: Boolean = false,
     /** Ids whose favourite toggle is in flight, so their buttons can show progress. */
     val updatingIds: Set<Long> = emptySet(),
+    /**
+     * The query the visible list belongs to; blank means the unfiltered favourites.
+     *
+     * Filtering happens on the server (`GET /favorites?q=`), not over the page in
+     * hand. The list is paged 25 at a time, so a client-side filter would search
+     * only the page on screen and report "no matches" for a gallery that is simply
+     * on page 3.
+     */
+    val query: String = "",
 ) {
+    /** Whether the list is narrowed by a query, so the empty state can say which. */
+    val hasQuery: Boolean get() = query.isNotBlank()
+
     val canGoFirst: Boolean get() = currentPage > 1 && !isPageLoading
     val canGoPrevious: Boolean get() = currentPage > 1 && !isPageLoading
     val canGoNext: Boolean get() = currentPage < totalPages && !isPageLoading

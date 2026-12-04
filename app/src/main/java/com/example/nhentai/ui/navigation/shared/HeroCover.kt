@@ -166,32 +166,42 @@ fun HeroCover(
                 // copy of it in memory. The GPU still scales it up for display,
                 // which costs no memory.
                 //
-                // Kept identical to the card's request -- same source, same
-                // bound, same crossfade -- because any difference produces a
-                // different cache key and the flash comes back. There is nothing
-                // to fall back to: with a matching key the image is already in
-                // memory on the first frame, so there is no loading state to
-                // placeholder.
-                // No crossfade on a memory-cache hit.
+                // # Why the source has to match the card's, not just the bound
                 //
-                // `crossfade(true)` runs the fade for *any* successful load,
-                // including one served straight from the memory cache -- where
-                // the pixels were already there and the fade can only run from
-                // nothing to the image. On this screen that is exactly the wrong
-                // thing: the cover the grid already decoded is being drawn a
-                // frame after the user's finger, and a 100ms fade from empty is
-                // what read as the cover "sticking" for a moment before it
-                // appeared.
+                // The card's request and this one have to agree on *both* the
+                // source and the bound, because Coil keys its memory cache on
+                // the whole request. The bound is shared through
+                // [MAX_THUMBNAIL_PX]; the source is the caller's job, and
+                // `DetailScreen.CoverSection` is where it is honoured -- it keeps
+                // passing the source the card handed over, rather than switching
+                // to the cover file once the download folder is scanned. That
+                // switch was the actual flash: a URL and a file path are two
+                // different keys, so the second one could not be served from the
+                // bitmap the card had already decoded.
                 //
-                // Most visible on a gallery opened from Downloads, whose cover is
-                // a full-resolution page file rather than a CDN thumbnail: the
-                // grid downsampled it to [MAX_THUMBNAIL_PX] and cached the small
-                // version, so this request hits cache reliably and paid the fade
-                // reliably too.
+                // With both matching there is exactly one load for the whole
+                // transition, and it is a memory-cache hit, so the first frame
+                // already has pixels. That is what this screen relies on.
                 //
-                // The transition is therefore chosen per result: fade only when
-                // the bytes came from somewhere slower, which is the case the
-                // fade actually communicates.
+                // # Why `crossfade(true)` is still on
+                //
+                // The fade runs for *any* successful load, memory-cache hits
+                // included -- so in principle it can only animate from nothing to
+                // an image that was already there, which is precisely the wrong
+                // thing on a screen that is supposed to appear instantly.
+                //
+                // It is kept anyway, deliberately, because the sequence above
+                // means this composable never starts a load of its own: it is
+                // handed the same request the card has already completed, so the
+                // fade has nothing to animate and is not observable. Removing it
+                // would be a no-op for the tap-to-detail path and would cost the
+                // fade on the paths that *do* load here -- a deep link, or a cache
+                // that was evicted under memory pressure.
+                //
+                // If this ever flickers again, check the caller's source before
+                // touching this line: the failure mode of a mismatched key is a
+                // blank frame followed by a fade, and the fix belongs in the
+                // request, not in the transition.
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(imageSource)

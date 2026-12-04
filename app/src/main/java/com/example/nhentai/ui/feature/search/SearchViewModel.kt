@@ -3,15 +3,21 @@ package com.example.nhentai.ui.feature.search
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.nhentai.data.preferences.FeedFilterPreferences
+import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.remote.ApiException
+import com.example.nhentai.domain.model.FeedFilter
 import com.example.nhentai.domain.repository.GalleryRepository
 import com.example.nhentai.domain.repository.GallerySortOrder
+import com.example.nhentai.domain.search.QueryComposer
 import com.example.nhentai.domain.search.SearchQueryParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -32,6 +38,8 @@ import javax.inject.Inject
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
+    readerPreferences: ReaderPreferences,
+    private val filterPreferences: FeedFilterPreferences,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -39,16 +47,63 @@ class SearchViewModel @Inject constructor(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     init {
+        // Whether the funnel is offered at all, and whether the feed's conditions
+        // apply to a search. Follows the setting as it changes rather than being
+        // read once, so flipping the switch and coming back does not need a
+        // relaunch.
+        readerPreferences.settings
+            .onEach { settings ->
+                _uiState.update { it.copy(showFilter = settings.showSearchFilter) }
+            }
+            .launchIn(viewModelScope)
+
+        // The screen inherits the feed's filter rather than keeping one of its own.
+        //
+        // This is the whole point of the change: the two screens answer the same
+        // question, and a search that silently widened what the feed had narrowed
+        // was the thing being fixed. Subscribing rather than reading once means a
+        // filter changed on Home is already in force if the user comes back here.
+        filterPreferences.filter
+            .onEach { filter ->
+                _uiState.update {
+                    it.copy(
+                        inheritedFilter = filter,
+                        // Follows the feed until the user edits the panel on this
+                        // screen. After that the panels diverge on purpose -- the
+                        // edit narrows *this search* -- and an inherited change
+                        // must not quietly overwrite it mid-query.
+                        filter = if (it.filterEditedHere) it.filter else filter,
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
         // A query passed on the route -- tapping a tag, for instance -- is applied
         // here rather than through the debounce: it is a completed query, not
         // something being typed, so waiting 400ms would just be a pause before the
         // results the user already asked for.
-        val initial = SearchRouteArgs.query(savedStateHandle)
-        if (initial.isNotBlank()) {
-            val parsed = SearchQueryParser.parse(initial)
-            _uiState.update { it.copy(query = initial, parsed = parsed) }
-            if (parsed.isValid) {
-                load(page = 1, query = initial.trim(), sort = GallerySortOrder.DATE)
+        //
+        // The stored filter is read *before* that first request, not left to the
+        // subscription above. A `Flow` delivers on a later dispatch, so launching
+        // the load from `init` directly would send the first page without the
+        // inherited terms and then need a second request to correct it -- a visible
+        // flash of unfiltered results, and two requests against a ten-a-minute
+        // budget.
+        viewModelScope.launch {
+            val inherited = filterPreferences.current()
+            _uiState.update {
+                it.copy(
+                    inheritedFilter = inherited,
+                    filter = if (it.filterEditedHere) it.filter else inherited,
+                )
+            }
+
+            val initial = SearchRouteArgs.query(savedStateHandle)
+            if (initial.isNotBlank()) {
+                val parsed = SearchQueryParser.parse(initial)
+                _uiState.update { it.copy(query = initial, parsed = parsed) }
+                if (parsed.isValid) {
+                    load(page = 1, query = initial.trim(), sort = _uiState.value.sort)
+                }
             }
         }
     }
@@ -80,6 +135,9 @@ class SearchViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     activeQuery = "",
+                    // Both, or `isEditing` compares a blank field against a stale
+                    // typed query and the syntax hints stay hidden.
+                    activeTypedQuery = "",
                     galleries = emptyList(),
                     currentPage = 1,
                     totalPages = 1,
@@ -118,7 +176,11 @@ class SearchViewModel @Inject constructor(
         // Retyping the same query must not spend another request. A failed search
         // is retried though -- the user pressed search again because it did not
         // work, so "already searched for" is not a reason to do nothing.
-        if (query == state.activeQuery && state.galleries.isNotEmpty()) return
+        //
+        // Compared against [SearchUiState.activeTypedQuery], not `activeQuery`: the
+        // latter carries the funnel's terms, so a plain retype of the same text
+        // would never match it and every submit would spend a request.
+        if (query == state.activeTypedQuery && state.galleries.isNotEmpty()) return
 
         load(page = 1, query = query, sort = state.sort)
 
@@ -134,9 +196,52 @@ class SearchViewModel @Inject constructor(
 
         val current = _uiState.value
         // Changing the order only makes sense once there is a query to reorder.
-        if (current.activeQuery.isNotBlank()) {
-            load(page = 1, query = current.activeQuery, sort = sort)
+        //
+        // [activeTypedQuery], not [activeQuery]: the latter already has the
+        // panel's terms folded in, and re-composing it would carry them in as if
+        // the user had typed them -- which would then suppress the panel and pin
+        // the old filter even after it was changed.
+        if (current.activeTypedQuery.isNotBlank()) {
+            load(page = 1, query = current.activeTypedQuery, sort = sort)
         }
+    }
+
+    /**
+     * Commits a filter the panel produced.
+     *
+     * An unchanged filter is a no-op, for the same reason as on Home: the panel
+     * commits on every dismissal, including one where nothing was touched, and
+     * re-querying then would spend a request against a budget of ten a minute and
+     * throw away the page the user was on for identical results.
+     *
+     * A changed filter restarts at page 1 -- page 40 of the old result set means
+     * nothing in the new one.
+     *
+     * Nothing happens before a first search: there is no query to narrow, and
+     * issuing one would search for the panel's terms alone, which is not what the
+     * funnel over an empty screen looks like it does.
+     *
+     * # Not written back
+     *
+     * The panel here edits *this search*, not the feed. [FeedFilterPreferences] is
+     * deliberately untouched: the funnel is inherited from Home, not owned by this
+     * screen, and a search for one narrow thing is not a request to narrow the
+     * whole feed from now on. Leaving the screen discards the edit with the view
+     * model, so coming back starts from the feed's conditions again.
+     */
+    fun applyFilter(filter: FeedFilter) {
+        if (filter == _uiState.value.filter) return
+        _uiState.update { it.copy(filter = filter, filterEditedHere = true) }
+
+        val state = _uiState.value
+        if (state.activeTypedQuery.isBlank()) return
+
+        load(page = 1, query = state.activeTypedQuery, sort = filter.sort)
+
+        // Collapses the field, matching a submit: the funnel is a way of asking a
+        // question too, and leaving the box open would suggest it is still being
+        // edited.
+        _uiState.update { it.copy(submitCount = it.submitCount + 1) }
     }
 
     fun goToFirstPage() = goToPage(1)
@@ -155,15 +260,15 @@ class SearchViewModel @Inject constructor(
         val state = _uiState.value
         if (state.isPageLoading || page < 1 || page > state.totalPages) return
         if (page == state.currentPage) return
-        if (state.activeQuery.isBlank()) return
-        load(page = page, query = state.activeQuery, sort = state.sort)
+        if (state.activeTypedQuery.isBlank()) return
+        load(page = page, query = state.activeTypedQuery, sort = state.sort)
     }
 
     /** Retries whatever failed last. */
     fun retry() {
         val state = _uiState.value
-        if (state.activeQuery.isBlank()) return
-        load(page = state.currentPage, query = state.activeQuery, sort = state.sort)
+        if (state.activeTypedQuery.isBlank()) return
+        load(page = state.currentPage, query = state.activeTypedQuery, sort = state.sort)
     }
     /** Applies one of the syntax hints, appending to whatever is already there. */
     fun applyExample(example: String) {
@@ -188,6 +293,36 @@ class SearchViewModel @Inject constructor(
     private fun load(page: Int, query: String, sort: GallerySortOrder) {
         loadJob?.cancel()
 
+        val state = _uiState.value
+
+        // With the setting off, the search is an ordinary one: no inherited terms
+        // and no inherited sort. Feeding the filter in anyway would mean results
+        // silently narrowed by a condition no control on this screen admits to --
+        // the panel is hidden in that mode, so there would be nothing to point at.
+        //
+        // The panel's conditions are folded in here, at the one place every request
+        // passes through, rather than at each caller. A merge applied at `submit`
+        // alone would be missing from a page jump, a retry and a sort change -- all
+        // of which re-send "the current query" and would therefore silently drop
+        // the filter after the first page.
+        val filter = if (state.showFilter) state.filter else FeedFilter()
+
+        // The sort follows the same switch, from the same source. While the funnel
+        // is on it *is* the sort control -- this screen has no chips of its own in
+        // that mode -- so reading the panel's value here is what makes changing the
+        // order from the panel take effect.
+        val effectiveSort = if (state.showFilter) filter.sort else sort
+
+        val effective = if (filter.hasQueryTerms) {
+            QueryComposer.compose(
+                typed = query,
+                filter = filter,
+                parsed = SearchQueryParser.parse(query),
+            )
+        } else {
+            query
+        }
+
         // Distinguishes the first load of a query from a page jump: the first has
         // nothing to show and wants a spinner, the second keeps the old page
         // visible and only spins in the page bar.
@@ -197,13 +332,14 @@ class SearchViewModel @Inject constructor(
                 isLoading = !isPageJump,
                 isPageLoading = isPageJump,
                 error = null,
-                activeQuery = query,
-                activeSort = sort,
+                activeQuery = effective,
+                activeTypedQuery = query,
+                activeSort = effectiveSort,
             )
         }
 
         loadJob = viewModelScope.launch {
-            galleryRepository.search(query = query, sort = sort, page = page).fold(
+            galleryRepository.search(query = effective, sort = effectiveSort, page = page).fold(
                 onSuccess = { paged ->
                     _uiState.update {
                         it.copy(

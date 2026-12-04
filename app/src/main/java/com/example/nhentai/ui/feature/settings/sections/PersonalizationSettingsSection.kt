@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Brightness4
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.FilterChip
@@ -48,6 +49,7 @@ fun PersonalizationSettingsSection(
     onLanguageChange: (AppLanguage) -> Unit,
     onPrefetchPageCountChange: (Int) -> Unit,
     onDimEnabledChange: (Boolean) -> Unit,
+    onShowSearchFilterChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // No title: the screen's own heading already says "Personalization".
@@ -200,6 +202,31 @@ fun PersonalizationSettingsSection(
                 )
             }
         }
+
+        SettingsDivider()
+
+        // Last in the section, because it is the only row about a screen other
+        // than the reader.
+        //
+        // A switch rather than a chip row: there are two states and no useful
+        // middle ground, and "off" is the absence of a button rather than a
+        // different count of one.
+        //
+        // On by default. The search box already accepts `language:`, `pages:`
+        // and `uploaded:` as syntax, so someone who writes queries by hand may
+        // not want a popup setting the same fields -- but a user who does not
+        // know the grammar has no way to filter at all without it.
+        SettingsRow(
+            title = stringResource(R.string.settings_search_filter_title),
+            description = stringResource(R.string.settings_search_filter_desc),
+            icon = Icons.Outlined.FilterAlt,
+            trailing = {
+                Switch(
+                    checked = settings.showSearchFilter,
+                    onCheckedChange = onShowSearchFilterChange,
+                )
+            },
+        )
     }
 }
 

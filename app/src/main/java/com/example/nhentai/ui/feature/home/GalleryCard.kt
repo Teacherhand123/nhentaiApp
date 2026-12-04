@@ -50,14 +50,15 @@ import com.example.nhentai.ui.theme.NhentaiTheme
  * ratio before the image loads, so scrolling never jumps as thumbnails arrive.
  *
  * [onClick] receives the card's bounds in root coordinates so the detail cover
- * can grow out of exactly this rectangle, and whatever the card was drawing as
- * its cover so the detail screen can show that same image while its data is
- * still loading.
+ * can grow out of exactly this rectangle, whatever the card was drawing as its
+ * cover so the detail screen can show that same image while its data is still
+ * loading, and the [Gallery] itself so the detail can show its title over that
+ * image rather than a nameless cover.
  */
 @Composable
 fun GalleryCard(
     gallery: Gallery,
-    onClick: (bounds: Rect, cover: Any) -> Unit,
+    onClick: (bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     modifier: Modifier = Modifier,
     showThumbnail: Boolean = true,
     /**
@@ -101,7 +102,11 @@ fun GalleryCard(
                 // this exact image while it waits for its own data. Whatever the
                 // card itself loaded, so the two requests match and Coil serves
                 // it from the memory cache rather than decoding again.
-                onClick = { onClick(bounds, coverFile ?: gallery.thumbnailUrl) },
+                //
+                // The gallery travels beside it for the same reason: the title it
+                // holds is what the card was showing a moment ago, and the detail
+                // screen can put it on screen before its own request returns.
+                onClick = { onClick(bounds, coverFile ?: gallery.thumbnailUrl, gallery) },
                 onLongClick = onLongClick,
             ),
     ) {
@@ -142,6 +147,13 @@ fun GalleryCard(
                     // The local page wins whenever it exists. Coil decodes a File
                     // directly, so this costs no more than the URL path and works
                     // with the radio off.
+                    //
+                    // The same expression is handed to the detail screen on tap
+                    // (see `onClick` above), so the two requests stay identical
+                    // and Coil serves the second from memory. Changing the
+                    // fallback order here, or adding a transformation, silently
+                    // stops that match -- and the symptom is a flash on the
+                    // detail screen, not an error here.
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(coverFile ?: gallery.thumbnailUrl)
                         .size(MAX_THUMBNAIL_PX)
@@ -274,7 +286,7 @@ private fun GalleryCardPreview() {
                 isBlacklisted = false,
                 language = Language.ENGLISH,
             ),
-            onClick = { _, _ -> },
+            onClick = { _, _, _ -> },
             modifier = Modifier.padding(8.dp),
         )
     }

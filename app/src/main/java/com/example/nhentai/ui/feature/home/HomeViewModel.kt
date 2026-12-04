@@ -100,8 +100,11 @@ class HomeViewModel @Inject constructor(
 
         _uiState.update {
             it.copy(
-                // A page jump keeps the current grid on screen so the layout does
-                // not collapse into a spinner while the request is in flight.
+                // A page jump leaves the existing list in place rather than
+                // emptying it, and is reported through `isPageLoading` so the screen
+                // can draw its skeleton instead. The two flags differ only in what
+                // the screen does with them: both mean "no cards are usable right
+                // now".
                 isLoading = isFirstLoad,
                 isPageLoading = !isFirstLoad,
                 error = null,

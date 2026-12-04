@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -66,10 +69,13 @@ import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.LocalBannerQueue
+import com.example.nhentai.ui.component.SkeletonBlock
+import com.example.nhentai.ui.component.rememberSkeletonVisible
 import com.example.nhentai.ui.feature.detail.components.TagChip
 import com.example.nhentai.ui.navigation.shared.HeroCover
 import com.example.nhentai.ui.navigation.shared.SharedGalleryTransition
 import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -274,7 +280,12 @@ fun DetailRoute(
     ) { innerPadding ->
         when {
             uiState.isLoading && uiState.detail == null -> {
-                LoadingCover(transition = transition)
+                DetailSkeleton(
+                    transition = transition,
+                    // The toggle's current value, so the title does not switch
+                    // language the moment the real data lands.
+                    showJapaneseTitle = uiState.showJapaneseTitle,
+                )
             }
 
             uiState.error != null && uiState.detail == null -> {
@@ -307,7 +318,7 @@ fun DetailRoute(
 /**
  * What the detail screen shows while its data is still on the way.
  *
- * Just the cover.
+ * The real cover on top of a skeleton of the content below it.
  *
  * # Why not a spinner
  *
@@ -326,34 +337,240 @@ fun DetailRoute(
  * the cover is simply there, at the card's geometry, and [HeroCover] grows it into
  * the final box while the request for the gallery's own detail runs alongside.
  *
- * The rest of the page is left blank rather than drawn as placeholder blocks. It
- * arrives within the same moment in practice, and a page of grey rectangles is a
- * bigger visual event than the brief emptiness it covers.
+ * # Why there is a skeleton below it, when there used to be nothing
+ *
+ * This screen used to draw the cover and leave the rest blank, and the reasoning
+ * was written down here: the content "arrives within the same moment in practice,
+ * and a page of grey rectangles is a bigger visual event than the brief emptiness
+ * it covers".
+ *
+ * That reasoning was about the good case and it was right about it. The premise
+ * it rested on -- that the emptiness is brief -- is what fails: the detail payload
+ * is one network request over `/galleries/{id}?include=...`, and on a slow or
+ * lossy connection it can take seconds rather than a moment. For those seconds
+ * the screen was a 4:3 cover filling the top half and a flat background under it,
+ * which does not read as "loading" at all -- it reads as a page that finished
+ * rendering wrong, because nothing on it suggested otherwise.
+ *
+ * The skeleton is therefore not decoration, it is the difference between "still
+ * coming" and "broken". It draws the shape of [DetailContent] -- the metadata row,
+ * a line of tag chips, the thumbnail strip -- at roughly their real sizes, so the
+ * content that replaces it lands where the blocks already were.
+ *
+ * # Why it is delayed, and why it does not shimmer
+ *
+ * Both are about not making the good case worse.
+ *
+ * A skeleton that appears immediately would be visible on every fast load, and
+ * then replaced a frame later: a flash of grey that is *more* distracting than
+ * the emptiness it was meant to cover. `SKELETON_DELAY_MS` keeps it out of the way
+ * whenever the data beats it, so a fast load shows the cover and then the content
+ * with nothing in between, exactly as before.
+ *
+ * It is static rather than animated for the same reason a shimmer is popular in
+ * the first place: a light sweeping across the blocks is a continuous motion event
+ * that competes with the covering growing above it. The blocks are also
+ * `surfaceVariant`, the same colour the cover sits on, so the loading state reads
+ * as one surface rather than two treatments stacked.
  *
  * # The fallback
  *
- * Asked for without a source -- a deep link, or a tap that carried no cover --
- * this is a plain dark background, which is what the detail screen sits on anyway.
- * Nothing indicates progress in that case, on the grounds that a cover appearing
- * is a better "it loaded" signal than a spinner vanishing.
+ * Asked for without a cover -- a deep link, or a tap that carried none -- the
+ * skeleton is drawn alone. That case is the one where an indicator matters most:
+ * the screen has no other content at all.
  */
 @Composable
-private fun LoadingCover(transition: SharedGalleryTransition) {
+private fun DetailSkeleton(
+    transition: SharedGalleryTransition,
+    /**
+     * The language toggle's current value, so the title drawn here is the same one
+     * the finished screen would show.
+     *
+     * Passed in rather than read here because it lives in [DetailUiState], and this
+     * composable has no other reason to hold that state -- it exists precisely
+     * because the state is still empty.
+     */
+    showJapaneseTitle: Boolean,
+) {
     val galleryId = transition.galleryId
     val cover = transition.coverSource
 
-    if (galleryId != null && cover != null) {
-        HeroCover(
-            transition = transition,
-            galleryId = galleryId,
-            imageSource = cover,
-            contentDescription = null,
-            heightFraction = 4f / 3f,
-            expandedCorner = 0.dp,
-            collapsedCorner = 12.dp,
-        )
-    } else {
-        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+    // Starts false on every entry into the loading state, so a retry after a
+    // failure waits out the same delay rather than flashing a skeleton the user
+    // has already seen. See [rememberSkeletonVisible] -- the delay itself is shared
+    // with the gallery grid so the two screens take the same beat.
+    val showBlocks = rememberSkeletonVisible()
+
+    // Which of the two titles the card handed over to draw.
+    //
+    // Mirrors [DetailUiState.displayTitle] exactly, including its fallback: a
+    // gallery with no alternate title shows the same one either way, so the switch
+    // cannot make the title disappear.
+    val title = transition.title?.let { primary ->
+        if (showJapaneseTitle) {
+            transition.japaneseTitle?.takeIf { it.isNotBlank() } ?: primary
+        } else {
+            primary
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (galleryId != null && cover != null) {
+                HeroCover(
+                    transition = transition,
+                    galleryId = galleryId,
+                    imageSource = cover,
+                    contentDescription = null,
+                    heightFraction = 4f / 3f,
+                    expandedCorner = 0.dp,
+                    collapsedCorner = 12.dp,
+                )
+            } else {
+                // Reserves the same box the cover would have filled. Without it the
+                // placeholders below would jump upward when the real cover arrives
+                // -- and the cover is the one thing on this screen that is
+                // guaranteed to come.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(4f / 3f)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+            }
+
+            // The title, at the same place and in the same style [CoverSection]
+            // draws it.
+            //
+            // This is not a placeholder block: the tap handed over the real title,
+            // so this is the real one, on the real scrim. The alternative was to
+            // leave the cover anonymous until the request returned, which reads as
+            // a generic image rather than as *this* gallery already opening.
+            //
+            // No language toggle below it, unlike [CoverSection]. Whether that
+            // toggle belongs there is decided by `canToggleJapanese`, which reads
+            // the detail payload -- the one thing this screen does not have. Drawing
+            // it speculatively would mean it appears and disappears around the
+            // arrival of the data it depends on.
+            //
+            // The scrim is drawn whenever there is a title, and it is the scrim
+            // that carries the cover from loading into loaded: [CoverSection] draws
+            // it too, over the same box, so the two screens agree on the shape.
+            if (title != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f))
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OnScrimPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        // The blocks sit in their own composable so that the delay is expressed
+        // once: while it is pending this branch draws nothing, which is the old
+        // behaviour and the right one for a load that is about to finish.
+        if (showBlocks) {
+            SkeletonBlocks()
+        }
+    }
+}
+
+/**
+ * Placeholder shapes standing in for [DetailContent]'s sections.
+ *
+ * Sizes are borrowed from the real composables rather than invented, so the swap
+ * is a fade-in of content rather than a reflow: [MetadataRow] is a 20dp-spaced row
+ * of two-line items, the tag chips are [SkeletonChipHeight] tall, and the preview
+ * strip is [PREVIEW_HEIGHT].
+ *
+ * Not in a scroll container. There is nothing to scroll to yet, and a scrollable
+ * skeleton would swallow the drag a user makes out of impatience.
+ */
+@Composable
+private fun SkeletonBlocks() {
+    val block = MaterialTheme.colorScheme.surfaceVariant
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(SkeletonGap),
+    ) {
+        Spacer(Modifier.height(4.dp))
+
+        // The metadata row: three label-over-value pairs, the shape of
+        // MetadataRow without the counts.
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            repeat(3) { index ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SkeletonBlock(
+                        width = SkeletonLabelWidth,
+                        height = SkeletonLabelHeight,
+                        color = block,
+                    )
+                    SkeletonBlock(
+                        // Varied so the row does not read as three identical
+                        // stamps; the real values differ in length too.
+                        width = if (index == 0) SkeletonValueWidth else SkeletonValueWidth * 1.4f,
+                        height = SkeletonValueHeight,
+                        color = block,
+                    )
+                }
+            }
+        }
+
+        // The tag section: a heading line and a wrapping run of chips, matching
+        // TagSection's cap on how many it draws.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SkeletonBlock(
+                width = 96.dp,
+                height = SkeletonValueHeight,
+                color = block,
+            )
+            // Two rows: enough to describe a chip list without pretending to know
+            // how many tags this gallery has.
+            repeat(2) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(if (row == 0) 4 else 3) {
+                        SkeletonBlock(
+                            width = SkeletonChipWidths.random(),
+                            height = SkeletonChipHeight,
+                            color = block,
+                        )
+                    }
+                }
+            }
+        }
+
+        // The preview strip: a heading with its counter, then cells at the real
+        // PREVIEW_HEIGHT so nothing shifts when they arrive.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SkeletonBlock(
+                width = 120.dp,
+                height = SkeletonValueHeight,
+                color = block,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) {
+                    SkeletonBlock(
+                        width = PREVIEW_HEIGHT * 0.72f,
+                        height = PREVIEW_HEIGHT,
+                        color = block,
+                        corner = 8.dp,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -427,10 +644,40 @@ private fun CoverSection(
         // same file the downloads grid used for its card, so the image does not
         // change between tapping a card and landing here, and it is the only
         // source guaranteed to exist when the screen was opened offline.
+        //
+        // # Why the shared source wins while the hand-off is live
+        //
+        // [coverFile] does not arrive with the detail. It is filled in later by
+        // `DetailViewModel.loadLocalCoverIfPresent`, which scans the download
+        // folder off the main thread, so for a *downloaded* gallery this
+        // composable is drawn with two different sources a frame or two apart:
+        //
+        //   T0  detail arrives      -> coverFile == null -> detail.coverUrl
+        //   T1  folder scan returns -> coverFile != null -> File
+        //
+        // Those are two different cache keys to Coil -- a URL string and a file
+        // path -- so T1 cannot be served from the bitmap the grid already decoded
+        // for T0. The cover goes back through loading state, which is the flash
+        // this screen is meant to have none of.
+        //
+        // Preferring the source the tapped card handed over keeps T0 and T1 on the
+        // same request for as long as the shared-element animation is running:
+        // the card drew either this same File or this same URL, at the same decode
+        // bound, so it is already in the memory cache and nothing is loaded again.
+        //
+        // The switch to [coverFile] is deferred rather than dropped: it happens
+        // when the hand-off stops naming this gallery -- a deep link, a cold
+        // start on this route, or the frame after the destination has left -- and
+        // falls back to the usual preference order. It is *not* switched back at
+        // the end of the animation: for the ordinary case the two sources agree
+        // (a downloaded gallery's card drew the same `File`), so switching would
+        // be a no-op for the cost of a recomposition, and where they disagree the
+        // card's copy is already decoded and is the better of the two to keep on
+        // screen.
         HeroCover(
             transition = transition,
             galleryId = detail.id,
-            imageSource = coverFile ?: detail.coverUrl,
+            imageSource = sharedCoverFor(transition, detail) ?: coverFile ?: detail.coverUrl,
             contentDescription = displayTitle,
             heightFraction = 4f / 3f,
             expandedCorner = 0.dp,
@@ -469,6 +716,28 @@ private fun CoverSection(
         }
     }
 }
+
+/**
+ * The cover the tapped card handed over, while its animation still owns the frame.
+ *
+ * Returns null whenever the hand-off does not name *this* gallery -- a deep link, a
+ * cold start on the detail route, or the frame after the destination has left -- so
+ * callers can fall back to their own preference order.
+ *
+ * Deliberately does not care whether the animation has finished; it keys off the
+ * hand-off being *active*, which lasts until [SharedGalleryTransition.clear] runs as
+ * this screen is disposed. Holding the card's source for the whole life of the
+ * screen is harmless -- it is the same gallery, and for a streamed gallery it is
+ * literally the same URL -- and it avoids a second swap at the end of the
+ * animation for the common case where both sources agree anyway.
+ */
+private fun sharedCoverFor(
+    transition: SharedGalleryTransition,
+    detail: GalleryDetail,
+): Any? =
+    transition.coverSource?.takeIf {
+        transition.galleryId == detail.id && transition.originBounds != null
+    }
 
 /**
  * Horizontal strip of page thumbnails.
@@ -657,6 +926,28 @@ private val PREVIEW_HEIGHT = 150.dp
  * so a portrait page still decodes at the same size it draws.
  */
 private const val PREVIEW_DECODE_PX = 480
+
+/**
+ * Gap between the skeleton's sections, matching the real spacing closely enough
+ * that the content does not jump when it replaces the blocks.
+ */
+private val SkeletonGap = 20.dp
+
+private val SkeletonLabelWidth = 40.dp
+private val SkeletonLabelHeight = 10.dp
+private val SkeletonValueWidth = 48.dp
+private val SkeletonValueHeight = 14.dp
+private val SkeletonChipHeight = 28.dp
+
+/**
+ * Chip widths for the skeleton's tag rows.
+ *
+ * Varied because real tags are: a fixed width draws a row of identical stamps that
+ * reads as a table rather than as tags. Random rather than cycled because there is
+ * nothing to be consistent with -- the skeleton is never compared against itself
+ * across recompositions, and a fixed sequence would just be a different stamp.
+ */
+private val SkeletonChipWidths = listOf(56.dp, 72.dp, 64.dp, 88.dp, 60.dp, 76.dp, 68.dp)
 
 @Composable
 private fun MetadataRow(detail: GalleryDetail) {

@@ -20,8 +20,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,14 +52,17 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.R
+import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.ui.common.searchLabel
 import com.example.nhentai.ui.component.EmptyState
+import com.example.nhentai.ui.component.gallerySkeletonItems
 import com.example.nhentai.ui.component.FloatingPill
 import com.example.nhentai.ui.component.RoundActionButton
 import com.example.nhentai.ui.component.RoundActionDefaults
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
+import com.example.nhentai.ui.feature.home.FeedFilterSheet
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
@@ -85,7 +88,7 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  */
 @Composable
 fun SearchRoute(
-    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: SearchViewModel = hiltViewModel(),
@@ -94,6 +97,10 @@ fun SearchRoute(
     // Survives leaving the composition, so returning from a gallery lands where the
     // list was left rather than at the top.
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+
+    // Local, like the query dialog's: transient UI state with no meaning beyond
+    // the screen.
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
 
     // Feed scroll deltas into the shared chrome state, exactly as Home does.
     LaunchedEffect(gridState) {
@@ -133,14 +140,25 @@ fun SearchRoute(
     // composition -- which is exactly what happens on the way back -- and although
     // neither key had changed, the reset ran anyway.
     // Seeded with the state starts at, not a sentinel: see the same note on Home.
-    var resetForQuery by rememberSaveable { mutableStateOf(uiState.activeQuery) }
+    // Keyed on `activeTypedQuery`, not `activeQuery`: the latter carries the
+    // funnel's terms, so it changes when the funnel changes even if the text in
+    // the box did not -- and this effect is only meant to fire for a genuine new
+    // result set. The seed has to match the key, or the very first pass is treated
+    // as a new query.
+    var resetForQuery by rememberSaveable { mutableStateOf(uiState.activeTypedQuery) }
     var resetForSort by rememberSaveable { mutableStateOf(uiState.activeSort) }
 
-    LaunchedEffect(uiState.activeQuery, uiState.activeSort) {
-        if (resetForQuery == uiState.activeQuery && resetForSort == uiState.activeSort) {
-            return@LaunchedEffect
-        }
-        resetForQuery = uiState.activeQuery
+    LaunchedEffect(uiState.activeTypedQuery, uiState.activeSort, uiState.activeQuery) {
+        // `activeQuery` is included because changing the funnel also starts a new
+        // result set -- the grid must not stay scrolled to where page 3 of the
+        // previous query happened to be. It is checked separately from the typed
+        // text so a funnel change alone still resets, without the typed-text guard
+        // above swallowing it.
+        val typedChanged = resetForQuery != uiState.activeTypedQuery
+        val sortChanged = resetForSort != uiState.activeSort
+        if (!typedChanged && !sortChanged) return@LaunchedEffect
+
+        resetForQuery = uiState.activeTypedQuery
         resetForSort = uiState.activeSort
 
         chrome.holdDuringProgrammaticScroll {
@@ -160,6 +178,7 @@ fun SearchRoute(
             viewModel.submit()
         },
         onSortChange = viewModel::onSortChange,
+        onFilterClick = { showFilterSheet = true },
         onExampleClick = viewModel::applyExample,
         onClear = viewModel::clear,
         onFirst = viewModel::goToFirstPage,
@@ -173,6 +192,14 @@ fun SearchRoute(
         chromeFraction = chrome.fraction,
         modifier = modifier,
     )
+
+    if (showFilterSheet) {
+        FeedFilterSheet(
+            initial = uiState.filter,
+            onApply = viewModel::applyFilter,
+            onDismiss = { showFilterSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -181,6 +208,7 @@ private fun SearchContent(
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onSortChange: (GallerySortOrder) -> Unit,
+    onFilterClick: () -> Unit,
     onExampleClick: (String) -> Unit,
     onClear: () -> Unit,
     onFirst: () -> Unit,
@@ -189,7 +217,7 @@ private fun SearchContent(
     onLast: () -> Unit,
     onGoToPage: (Int) -> Unit,
     onRetry: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     gridState: LazyGridState,
     chromeFraction: Float,
     modifier: Modifier = Modifier,
@@ -382,7 +410,17 @@ private fun SearchContent(
                         fieldModifier = Modifier.focusRequester(focusRequester),
                     )
                 } else {
-                    if (showSortRow) {
+                    // The sort chips and the funnel are mutually exclusive, and the
+                    // setting decides which one this row carries.
+                    //
+                    // With the funnel on it *is* the sort control -- its panel has
+                    // the same five options Home offers -- so showing the chips as
+                    // well would put two controls on one value, and touching either
+                    // would leave the other describing a sort the results are not
+                    // using. With the funnel off there is no other way to ask for
+                    // anything, so the chips come back and the row behaves exactly
+                    // as it did before the funnel existed.
+                    if (!uiState.showFilter && showSortRow) {
                         SortChipRow(
                             selected = uiState.sort,
                             onSelect = onSortChange,
@@ -394,6 +432,27 @@ private fun SearchContent(
                         Spacer(Modifier.width(8.dp))
                     } else {
                         Spacer(Modifier.weight(1f))
+                    }
+
+                    // The funnel sits to the left of the query button, mirroring
+                    // Home's row: the same component, the same size and the same
+                    // badge. The order matters for the same reason it does there --
+                    // the control that narrows what is already showing sits nearer
+                    // the content, and the one that replaces the search entirely
+                    // sits at the edge.
+                    //
+                    // Hidden while the query is being written: the field needs the
+                    // whole width.
+                    if (uiState.showFilter) {
+                        RoundActionButton(
+                            icon = Icons.Outlined.FilterAlt,
+                            contentDescription = stringResource(R.string.search_filter_cd),
+                            onClick = onFilterClick,
+                            // A dot rather than a count, matching Home: what
+                            // matters is that the results are narrowed at all.
+                            showBadge = uiState.filter.activeCount > 0,
+                        )
+                        Spacer(Modifier.width(8.dp))
                     }
 
                     RoundActionButton(
@@ -477,7 +536,7 @@ private fun Results(
     gridState: LazyGridState,
     onExampleClick: (String) -> Unit,
     onRetry: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     topInset: Dp,
     bottomInset: Dp,
 ) {
@@ -496,15 +555,6 @@ private fun Results(
 
         uiState.hasSyntaxError -> {
             CentredMessage(stringResource(R.string.search_fix_term), topInset)
-        }
-
-        uiState.isLoading -> {
-            Box(
-                Modifier.fillMaxSize().padding(top = topInset),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
         }
 
         uiState.error != null && uiState.galleries.isEmpty() -> {
@@ -556,11 +606,29 @@ private fun Results(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(uiState.galleries, key = { it.id }) { gallery ->
-                    GalleryCard(
-                        gallery = gallery,
-                        onClick = { bounds, cover -> onGalleryClick(gallery.id, bounds, cover) },
-                    )
+                // The skeleton is drawn by this grid rather than by a branch above
+                // it.
+                //
+                // Selecting between two `when` branches would mean two different
+                // `LazyVerticalGrid` instances, so the swap would destroy one grid
+                // and build the other -- and a freshly built lazy grid measures at
+                // nothing for its first frame, which reads as the page sliding up
+                // and dropping back when the results arrive.
+                val showSkeleton = uiState.isLoading || uiState.isPageLoading
+
+                if (showSkeleton) {
+                    // Blocks where the cards will be rather than a spinner in the
+                    // middle of an empty screen.
+                    gallerySkeletonItems()
+                } else {
+                    items(uiState.galleries, key = { it.id }) { gallery ->
+                        GalleryCard(
+                            gallery = gallery,
+                            onClick = { bounds, cover, gallery ->
+                                onGalleryClick(gallery.id, bounds, cover, gallery)
+                            },
+                        )
+                    }
                 }
             }
         }

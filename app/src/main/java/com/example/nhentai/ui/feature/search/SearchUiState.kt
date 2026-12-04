@@ -1,6 +1,7 @@
 package com.example.nhentai.ui.feature.search
 
 import com.example.nhentai.data.remote.ApiException
+import com.example.nhentai.domain.model.FeedFilter
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.domain.search.ParsedQuery
@@ -22,13 +23,26 @@ data class SearchUiState(
     val sort: GallerySortOrder = GallerySortOrder.DATE,
 
     /**
-     * The query the visible results belong to.
+     * The query the visible results belong to -- **not** the raw text.
      *
-     * Distinct from [query] because results lag the text field by the debounce
-     * interval. Naming it in the "no results" message avoids claiming nothing
-     * matched a query that has not been searched yet.
+     * This is what was actually sent, so the filter panel's conditions are already
+     * folded in when there are any. Use [activeTypedQuery] to compare against the
+     * text field.
+     *
+     * Naming it in the "no results" message shows the real query *and* explains
+     * where the extra terms came from.
      */
     val activeQuery: String = "",
+    /**
+     * What the text field held when the visible results were requested.
+     *
+     * Kept separately from [activeQuery] because the two differ whenever the
+     * filter panel contributes a term. The field, [isEditing] and the reset-on-new-
+     * results effect all compare against *this*: comparing a typed string to a
+     * merged one would report "still editing" forever, and the query control would
+     * never collapse back to its button.
+     */
+    val activeTypedQuery: String = "",
     val activeSort: GallerySortOrder = GallerySortOrder.DATE,
 
     val currentPage: Int = 1,
@@ -37,7 +51,14 @@ data class SearchUiState(
 
     /** True before the first results arrive for a query. */
     val isLoading: Boolean = false,
-    /** True while jumping to a page, so the grid keeps the old list visible. */
+    /**
+     * True while jumping to a page.
+     *
+     * Drives the skeleton, exactly as [isLoading] does for a fresh query. The grid
+     * is about to show different results, so the old cards must not stay tappable
+     * while the request is in flight. [galleries] is replaced only when the new page
+     * arrives.
+     */
     val isPageLoading: Boolean = false,
     val error: ApiException? = null,
 
@@ -54,6 +75,51 @@ data class SearchUiState(
      * moment two submits happen close together.
      */
     val submitCount: Int = 0,
+
+    /**
+     * The conditions the feed is currently narrowed by, inherited from Home.
+     *
+     * Owned by [com.example.nhentai.data.preferences.FeedFilterPreferences] and
+     * mirrored here, not a copy the screen may edit and write back: the search
+     * screen inherits the feed's filter and must not change it. Editing the funnel
+     * here narrows *this search only*, and leaving the screen discards it.
+     *
+     * Read from here rather than passed in through the route so a filter changed on
+     * Home is already in force -- the two screens would otherwise disagree for as
+     * long as someone forgot to thread a parameter through.
+     */
+    val inheritedFilter: FeedFilter = FeedFilter(),
+
+    /**
+     * The conditions this search is running under.
+     *
+     * Starts equal to [inheritedFilter] and moves away from it only when the user
+     * edits the funnel on this screen. Always the panel's input and the sort's
+     * source, whether or not [showFilter] is on -- the setting decides whether the
+     * inherited terms are *applied*, and that is handled in `load`, not by hiding
+     * state.
+     */
+    val filter: FeedFilter = FeedFilter(),
+
+    /**
+     * True once the funnel has been edited on this screen.
+     *
+     * Stops [inheritedFilter] from overwriting that edit when the feed's filter
+     * changes underneath -- which it can, since both screens are alive in the same
+     * process. Without it, a filter change on Home would reach in and replace a
+     * panel the user had just set for this search, and the results would change
+     * with no visible cause.
+     */
+    val filterEditedHere: Boolean = false,
+
+    /**
+     * Whether the filter panel's button is offered at all.
+     *
+     * From Settings, on by default. Only the *button* is governed: a filter set
+     * while the switch was on stays in [filter] and stays applied if the switch is
+     * later turned off, so flipping it does not silently widen an active search.
+     */
+    val showFilter: Boolean = true,
 ) {
     /**
      * True while a query is in the field that has not been submitted yet.
@@ -64,7 +130,7 @@ data class SearchUiState(
      * is decided from [activeQuery] rather than [query], and this is the flag that
      * says the two are currently different.
      */
-    val isEditing: Boolean get() = query.trim() != activeQuery
+    val isEditing: Boolean get() = query.trim() != activeTypedQuery
 
     /** True when the current text cannot be understood; results are not fetched. */
     val hasSyntaxError: Boolean get() = !parsed.isValid

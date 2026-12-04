@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -52,6 +51,7 @@ import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
+import com.example.nhentai.ui.component.gallerySkeletonItems
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.component.PullToRefresh
@@ -79,7 +79,7 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  */
 @Composable
 fun HomeRoute(
-    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     /**
      * Opens the search screen for a query typed in the dialog.
      *
@@ -278,7 +278,7 @@ private fun HomeContent(
     uiState: HomeUiState,
     /** Opens the search dialog. */
     onSearchClick: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     /** Pull-to-refresh: re-fetches the page the feed is showing. */
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
@@ -321,6 +321,27 @@ private fun HomeContent(
     // reported the real height one frame later.
     var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
 
+    // Hoisted out of the LazyVerticalGrid so the loading skeleton, which is now
+    // drawn by that same grid, still reads it from one place.
+    //
+    // It used to be written inline in the grid's `contentPadding`, and the skeleton
+    // was a separate composable that needed the same value. Copying the expression
+    // into the skeleton instead of hoisting it is precisely how the two would drift
+    // apart the first time one of the measured heights changed.
+    val gridContentPadding = PaddingValues(
+        start = GRID_SPACING,
+        end = GRID_SPACING,
+        // The status-bar inset is always kept so no gallery lands under the clock.
+        // [pillHeight] already contains the status-bar inset and the gap under it
+        // -- the search button reports its full offset from the top of the content
+        // -- so adding the inset here as well would reserve it twice.
+        top = maxOf(statusBarInset + PILL_TOP_OVERLAP, pillHeight),
+        // The scaffold already reserves the bottom bar and the system navigation
+        // area, so only the pager needs extra room -- and it is the pager's
+        // *measured* footprint, not a constant.
+        bottom = pagerHeight + 12.dp,
+    )
+
     Box(modifier = modifier.fillMaxSize()) {
     // Wraps every state, not just the populated grid, so an empty feed or a failed
     // request can be pulled as well -- those are exactly the cases where the user
@@ -336,12 +357,6 @@ private fun HomeContent(
         enabled = !(uiState.isLoading && uiState.galleries.isEmpty()),
     ) {
     when {
-        uiState.isLoading && uiState.galleries.isEmpty() -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-        }
-
         uiState.error != null && uiState.galleries.isEmpty() -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 ErrorState(error = uiState.error, onRetry = onRetry)
@@ -379,20 +394,9 @@ private fun HomeContent(
                 columns = GridCells.Fixed(2),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = GRID_SPACING,
-                    end = GRID_SPACING,
-                    // The status-bar inset is always kept so no gallery lands under
-                    // the clock. [pillHeight] already contains the status-bar inset
-                    // and the gap under it -- the search button reports its full
-                    // offset from the top of the content -- so adding the inset
-                    // here as well would reserve it twice.
-                    top = maxOf(statusBarInset + PILL_TOP_OVERLAP, pillHeight),
-                    // The scaffold already reserves the bottom bar and the system
-                    // navigation area, so only the pager needs extra room — and it
-                    // is the pager's *measured* footprint, not a constant.
-                    bottom = pagerHeight + 12.dp,
-                ),
+                // Hoisted above so the loading skeleton reserves the same space;
+                // see `gridContentPadding`.
+                contentPadding = gridContentPadding,
                 horizontalArrangement = Arrangement.spacedBy(GRID_SPACING),
                 verticalArrangement = Arrangement.spacedBy(GRID_SPACING),
             ) {
@@ -406,21 +410,48 @@ private fun HomeContent(
                     }
                 }
 
-                // No loading row here.
+                // The skeleton is drawn by this grid rather than by a branch above
+                // it.
                 //
-                // `PageBar` already shows a spinner while a page is in flight, and
-                // it is the control the user just pressed -- the feedback belongs
-                // there. A second indicator at the top of the grid also landed
-                // directly under the status bar, so half of it was clipped by the
-                // system inset and it read as a glitch rather than progress.
-                items(
-                    items = uiState.galleries,
-                    key = { gallery -> gallery.id },
-                ) { gallery ->
-                    GalleryCard(
-                        gallery = gallery,
-                        onClick = { bounds, cover -> onGalleryClick(gallery.id, bounds, cover) },
-                    )
+                // Selecting between two `when` branches would mean two different
+                // `LazyVerticalGrid` instances -- one in each branch -- so the swap
+                // would destroy one grid and build the other. A freshly built lazy
+                // grid measures at nothing for its first frame, which showed up as
+                // the whole page sliding up and dropping back at the moment the data
+                // arrived. One grid that only changes what it holds has nothing to
+                // re-measure.
+                //
+                // The condition mirrors the branch this used to be: a first load
+                // (`isLoading` with nothing to show yet) or a page jump. Both mean
+                // the cards on screen are not the ones that should be tappable.
+                val showSkeleton =
+                    (uiState.isLoading && uiState.galleries.isEmpty()) ||
+                        uiState.isPageLoading
+
+                if (showSkeleton) {
+                    // Blocks where the cards will be, rather than a spinner in the
+                    // middle of nothing.
+                    gallerySkeletonItems()
+                } else {
+                    // No loading row here.
+                    //
+                    // `PageBar` already shows a spinner while a page is in flight,
+                    // and it is the control the user just pressed -- the feedback
+                    // belongs there. A second indicator at the top of the grid also
+                    // landed directly under the status bar, so half of it was
+                    // clipped by the system inset and it read as a glitch rather
+                    // than progress.
+                    items(
+                        items = uiState.galleries,
+                        key = { gallery -> gallery.id },
+                    ) { gallery ->
+                        GalleryCard(
+                            gallery = gallery,
+                            onClick = { bounds, cover, gallery ->
+                                onGalleryClick(gallery.id, bounds, cover, gallery)
+                            },
+                        )
+                    }
                 }
             }
         }

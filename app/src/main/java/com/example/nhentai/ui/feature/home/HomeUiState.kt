@@ -22,7 +22,17 @@ data class HomeUiState(
     val totalPages: Int = 1,
     val galleries: List<Gallery> = emptyList(),
     val isLoading: Boolean = true,
-    /** True while jumping to a page, so the grid can keep the old list visible. */
+    /**
+     * True while jumping to a page.
+     *
+     * Drives the skeleton, exactly as [isLoading] does for a first load: the grid
+     * is about to show a different set of galleries, so the old cards must not stay
+     * tappable while the request is in flight.
+     *
+     * [galleries] is still replaced only when the new page arrives -- clearing it
+     * here would empty the list for the duration and leave nothing to keep the
+     * scroll container from collapsing.
+     */
     val isPageLoading: Boolean = false,
     /**
      * True while a pull-to-refresh is in flight.

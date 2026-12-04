@@ -277,20 +277,20 @@ private fun FilterRoot(
 
         SectionLabel(stringResource(R.string.filter_sort_section))
 
-        // Radio list rather than a sub-screen: five options, all short, and seeing
-        // which one is active without opening anything is the point of a sort
-        // control. Selecting one applies immediately -- sort is not a draft the
-        // way the filters are, because there is exactly one and its effect is
-        // obvious.
+        // Radio list rather than a sub-screen: five options, all short, and
+        // seeing which one is active without opening anything is the point of a
+        // sort control. Selecting one applies immediately -- sort is not a
+        // draft the way the filters are, because there is exactly one and its
+        // effect is obvious.
         FeedSortOptions.forEach { order ->
             val selected = draft.sort == order
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onChange(draft.copy(sort = order)) }
-                    // 8dp rather than 12: five of these stacked is where the panel
-                    // got its height from, and the radio dots already give the eye
-                    // a per-row boundary.
+                    // 8dp rather than 12: five of these stacked is where the
+                    // panel got its height from, and the radio dots already
+                    // give the eye a per-row boundary.
                     .padding(horizontal = ROW_INSET, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -311,10 +311,11 @@ private fun FilterRoot(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     modifier = Modifier.weight(1f),
                 )
-                // Shrunk to 20dp: the default RadioButton reserves a 48dp touch
-                // target that the whole row already provides, so it was pure
-                // vertical bulk. `LocalMinimumInteractiveComponentSize` cannot be
-                // set for just this one element, hence the explicit size.
+                // Shrunk to 20dp: the default RadioButton reserves a 48dp
+                // touch target that the whole row already provides, so it was
+                // pure vertical bulk. `LocalMinimumInteractiveComponentSize`
+                // cannot be set for just this one element, hence the explicit
+                // size.
                 RadioButton(
                     selected = selected,
                     onClick = { onChange(draft.copy(sort = order)) },

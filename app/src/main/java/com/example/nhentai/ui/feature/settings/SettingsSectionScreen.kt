@@ -187,6 +187,9 @@ fun SettingsSectionRoute(
                 onDimEnabledChange = { enabled ->
                     scope.launch { readerPreferences.setDimEnabled(enabled) }
                 },
+                onShowSearchFilterChange = { enabled ->
+                    scope.launch { readerPreferences.setShowSearchFilter(enabled) }
+                },
             )
 
             SettingsSectionKey.STORAGE -> StorageSettingsSection(

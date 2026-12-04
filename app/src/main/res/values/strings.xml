@@ -55,6 +55,7 @@
     <string name="filter_uploaded">Uploaded</string>
     <string name="filter_sort_section">SORT</string>
     <string name="filter_reset">Reset filters</string>
+    <string name="search_filter_cd">Filter results</string>
     <string name="filter_any_language">Any language</string>
     <string name="filter_pages_from">From</string>
     <string name="filter_pages_to">To</string>
@@ -155,6 +156,11 @@
     <string name="favorites_err_session_ended">Your session ended. Sign in again from Settings.</string>
     <string name="favorites_err_network">No connection. Check your network and retry.</string>
     <string name="favorites_err_server">The server had a problem. Try again shortly.</string>
+    <!-- A query that matched nothing. Distinct from "no favorites yet": one is
+         fixed by searching for something else, the other by saving something. -->
+    <string name="favorites_no_match_title">No matches</string>
+    <string name="favorites_no_match_desc">None of your favorites match \"%1$s\".</string>
+    <string name="favorites_no_match_action">Clear search</string>
 
     <!-- Settings: sections -->
     <string name="settings_section_about">About</string>
@@ -199,6 +205,8 @@
     <string name="settings_prefetch_off">Off</string>
     <string name="settings_dim_title">Dim reader</string>
     <string name="settings_dim_desc">Darkens pages so the screen is easier on the eyes in a dark room.</string>
+    <string name="settings_search_filter_title">Filter in search</string>
+    <string name="settings_search_filter_desc">Apply the home feed\'s filter to searches too, and show its funnel on the search screen.</string>
 
     <!-- Settings: storage -->
     <string name="storage_msg_cache_cleared">Image cache cleared</string>

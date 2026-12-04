@@ -54,6 +54,32 @@ class SharedGalleryTransition {
     var coverSource by mutableStateOf<Any?>(null)
         private set
 
+    /**
+     * Title the tapped card was showing, or null when it had none.
+     *
+     * Same reasoning as [coverSource]: the card already knows what this gallery is
+     * called, so the detail screen can put its name on screen during the request
+     * instead of showing a nameless cover. A loading screen with a title reads as
+     * "this gallery, still arriving"; the same screen without one reads as a
+     * generic placeholder, and on a slow connection that difference is the whole
+     * perceived speed of the transition.
+     *
+     * [japaneseTitle] travels beside it rather than being folded in, because which
+     * of the two to draw depends on the detail screen's own language toggle -- a
+     * choice this holder has no business making. The detail screen picks, the same
+     * way it picks once its data arrives.
+     *
+     * Only ever a display string. Nothing here is a fact the screen may build on:
+     * the downloads tab synthesises its [Gallery] from metadata, so fields beyond
+     * the title are placeholders there (see `DownloadEntry.asGallery`).
+     */
+    var title by mutableStateOf<String?>(null)
+        private set
+
+    /** Alternate title, when the tapped card's gallery had one. */
+    var japaneseTitle by mutableStateOf<String?>(null)
+        private set
+
     /** True once the user has initiated a pop, so the detail knows to shrink back. */
     var returning by mutableStateOf(false)
         private set
@@ -131,11 +157,23 @@ class SharedGalleryTransition {
      *
      * @param cover whatever the card drew -- a URL string, or a downloaded
      *   [java.io.File]. Null when the card had no cover to show.
+     * @param title the title that card displayed, so the detail screen can name the
+     *   gallery while its own request is in flight. Null when the card had none.
+     * @param japaneseTitle that gallery's alternate title, carried rather than
+     *   chosen between -- see the field.
      */
-    fun begin(id: Long, bounds: Rect, cover: Any? = null) {
+    fun begin(
+        id: Long,
+        bounds: Rect,
+        cover: Any? = null,
+        title: String? = null,
+        japaneseTitle: String? = null,
+    ) {
         galleryId = id
         originBounds = bounds
         coverSource = cover
+        this.title = title
+        this.japaneseTitle = japaneseTitle
         returning = false
         progress = Animatable(0f)
 
@@ -176,10 +214,16 @@ class SharedGalleryTransition {
     /**
      * Releases the hand-off so the next tap starts from scratch.
      *
-     * [coverSource] is deliberately left in place. The detail screen reads it
-     * while it is being disposed -- its loading placeholder is torn down after
-     * `onDispose` runs -- so clearing it here would blank the cover for the last
-     * frames of the exit. The next `begin` overwrites it regardless.
+     * [coverSource], [title] and [japaneseTitle] are deliberately left in place.
+     * The detail screen reads them while it is being disposed -- its loading
+     * placeholder is torn down after `onDispose` runs -- so clearing them here
+     * would blank the cover and the title for the last frames of the exit. The
+     * next `begin` overwrites them regardless.
+     *
+     * What does get cleared is everything a caller tests to decide whether the
+     * hand-off applies at all: [galleryId] and [originBounds]. Leaving those set
+     * would let a screen opened *without* a tap inherit the previous gallery's
+     * geometry and title.
      */
     fun clear() {
         galleryId = null

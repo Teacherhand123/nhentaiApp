@@ -68,6 +68,7 @@ class FavoritesViewModel @Inject constructor(
                                 isLoading = false,
                                 isPageLoading = false,
                                 error = null,
+                                query = "",
                             )
                         }
                     }
@@ -75,6 +76,11 @@ class FavoritesViewModel @Inject constructor(
                     // Signed in, or a different account than the loaded one.
                     userId != loadedForUserId -> {
                         loadedForUserId = userId
+                        // A query belongs to the account it was typed against: a
+                        // different account opening on the previous one's filter
+                        // would look like it had happened to lose most of its
+                        // favourites.
+                        _uiState.update { it.copy(query = "") }
                         loadPage(1)
                     }
                 }
@@ -94,16 +100,20 @@ class FavoritesViewModel @Inject constructor(
         val isFirstLoad = _uiState.value.galleries.isEmpty()
         _uiState.update {
             it.copy(
-                // A page jump keeps the grid on screen so the layout does not
-                // collapse into a spinner while the request is in flight.
+                // A page jump leaves the existing list in place rather than
+                // emptying it, and is reported through `isPageLoading` so the screen
+                // can draw its skeleton instead. Both flags mean "no cards are
+                // usable right now" as far as the screen is concerned.
                 isLoading = isFirstLoad,
                 isPageLoading = !isFirstLoad,
                 error = null,
             )
         }
 
+        val query = _uiState.value.query.ifBlank { null }
+
         pageJob = viewModelScope.launch {
-            galleryRepository.getFavorites(page = target).fold(
+            galleryRepository.getFavorites(query = query, page = target).fold(
                 onSuccess = { paged ->
                     _uiState.update {
                         it.copy(
@@ -159,10 +169,11 @@ class FavoritesViewModel @Inject constructor(
 
         pageJob?.cancel()
         val target = _uiState.value.currentPage
+        val query = _uiState.value.query.ifBlank { null }
         _uiState.update { it.copy(isRefreshing = true, error = null) }
 
         pageJob = viewModelScope.launch {
-            galleryRepository.getFavorites(page = target).fold(
+            galleryRepository.getFavorites(query = query, page = target).fold(
                 onSuccess = { paged ->
                     _uiState.update {
                         it.copy(
@@ -192,6 +203,30 @@ class FavoritesViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    /**
+     * Narrows the list to a query, or clears it when [query] is blank.
+     *
+     * Filtered on the server rather than over the page on screen. These favourites
+     * arrive 25 at a time from an offset-paged endpoint, so a client-side filter
+     * would only ever search the page in view: something saved last year would be
+     * reported as not matching while it sat on page 7.
+     *
+     * Always a jump back to page 1. A query asks a new question, and page 4 of the
+     * previous answer is not page 4 of this one -- keeping the page number would
+     * land the user past the end of a shorter result set and show an empty grid
+     * for a search that did match.
+     */
+    fun setQuery(query: String) {
+        if (!_uiState.value.isSignedIn) return
+
+        val trimmed = query.trim()
+        if (trimmed == _uiState.value.query) return
+
+        pageJob?.cancel()
+        _uiState.update { it.copy(query = trimmed) }
+        loadPage(1)
     }
 
     /**

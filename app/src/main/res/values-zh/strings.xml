@@ -55,6 +55,7 @@
     <string name="filter_uploaded">上传时间</string>
     <string name="filter_sort_section">排序</string>
     <string name="filter_reset">重置筛选</string>
+    <string name="search_filter_cd">筛选结果</string>
     <string name="filter_any_language">不限语言</string>
     <string name="filter_pages_from">起始</string>
     <string name="filter_pages_to">结束</string>
@@ -153,6 +154,9 @@
     <string name="favorites_cd_unfavorite">取消收藏</string>
     <string name="favorites_err_rate_limited">请求过于频繁。请在 %1$d 秒后重试。</string>
     <string name="favorites_err_session_ended">会话已结束。请到设置中重新登录。</string>
+    <string name="favorites_no_match_title">没有匹配</string>
+    <string name="favorites_no_match_desc">你的收藏中没有匹配 \"%1$s\" 的内容。</string>
+    <string name="favorites_no_match_action">清除搜索</string>
     <string name="favorites_err_network">没有网络连接。请检查网络后重试。</string>
     <string name="favorites_err_server">服务器出现问题。请稍后再试。</string>
 
@@ -199,6 +203,8 @@
     <string name="settings_prefetch_off">关闭</string>
     <string name="settings_dim_title">压暗阅读器画面</string>
     <string name="settings_dim_desc">让画面变暗，在黑暗环境下看屏幕不刺眼。</string>
+    <string name="settings_search_filter_title">搜索页筛选</string>
+    <string name="settings_search_filter_desc">搜索时也带上首页的筛选条件，并在搜索页显示漏斗按钮。</string>
 
     <!-- Settings: storage -->
     <string name="storage_msg_cache_cleared">图片缓存已清除</string>
