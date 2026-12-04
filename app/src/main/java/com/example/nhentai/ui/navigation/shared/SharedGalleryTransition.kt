@@ -11,6 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Geometry hand-off between a tapped grid card and the detail cover.
@@ -34,28 +39,132 @@ class SharedGalleryTransition {
     var originBounds by mutableStateOf<Rect?>(null)
         private set
 
+    /**
+     * The cover the tapped card was showing, or null when it had none.
+     *
+     * Carried so the detail screen can draw the cover *while its data is still
+     * loading*: the bitmap is already decoded and in the memory cache from the
+     * grid, so this costs nothing to display and the shared-element animation has
+     * something real to grow rather than a spinner.
+     *
+     * A URL rather than the loaded image itself -- what the card held is a Coil
+     * request, not a bitmap, and re-issuing the same request is how the cache gets
+     * hit. See `HeroCover` for why the decode bound has to match the card's too.
+     */
+    var coverSource by mutableStateOf<Any?>(null)
+        private set
+
     /** True once the user has initiated a pop, so the detail knows to shrink back. */
     var returning by mutableStateOf(false)
         private set
 
-    private var progress = Animatable(0f)
+    /**
+     * The one animation driving every cover drawn for this gallery.
+     *
+     * # Why this is not local to the composable
+     *
+     * It used to be, and that broke in a way that is easy to reproduce and hard
+     * to guess: the detail screen draws its cover from **two** places -- a
+     * placeholder while the gallery is loading, and the real one once it arrives
+     * -- and a `remember { Animatable() }` inside the composable belongs to that
+     * composable instance. Swapping between the two branches destroys one and
+     * builds the other, so the incoming cover started a *fresh* animation from 0
+     * and the cover appeared to pop twice.
+     *
+     * Holding it here means both instances read the same value, and whichever one
+     * is on screen is merely a window onto an animation that is already running
+     * (or finished).
+     *
+     * Public rather than exposed as a `Float` for the same reason `Animatable` is
+     * preferred over a `mutableStateOf(Float)` anywhere else: the reader needs to
+     * read it in a lambda without subscribing the composition.
+     */
+    var progress = Animatable(0f)
+        private set
+
+    /**
+     * Runs the expand animation independently of any composition.
+     *
+     * # Why the animation cannot live in the composable
+     *
+     * It used to be started from a `LaunchedEffect` inside `HeroCover`, and that
+     * tied the animation's lifetime to whichever composable happened to be on
+     * screen. The detail screen swaps its cover out the instant the gallery
+     * arrives, so that effect was cancelled mid-flight -- leaving `progress`
+     * stranded wherever the cancellation landed (at zero, if it had not started
+     * yet) with nobody left to finish it. The cover then stayed pinned at the
+     * card's rectangle, which is exactly what a download opened from the grid
+     * looked like: a full-screen 4:3 box showing a thumbnail in its corner.
+     *
+     * Started here instead, from [begin], so the animation outlives the
+     * placeholder that spawned it. `SupervisorJob` so one cancelled run cannot
+     * poison the scope for the next tap.
+     *
+     * # Why `AndroidUiDispatcher` and not `Dispatchers.Main`
+     *
+     * `Animatable.animateTo` advances on animation frames, which it gets from a
+     * `MonotonicFrameClock` in the coroutine context. `Dispatchers.Main` carries
+     * no such clock -- the first version of this used it and the app crashed on
+     * every tap with "A MonotonicFrameClock is not available in this
+     * CoroutineContext". `AndroidUiDispatcher.Main` is the Compose-aware main
+     * dispatcher and supplies one, which is also what a `LaunchedEffect` scope
+     * has; moving the animation off the composable therefore means taking that
+     * dispatcher with it.
+     */
+    private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
+
+    /**
+     * The expand currently running, if any.
+     *
+     * Cancelled and replaced on each [begin], so a rapid second tap cannot have
+     * two animations writing to `progress` at once.
+     */
+    private var expansion: Job? = null
 
     /** 0f = card geometry, 1f = final cover geometry. */
     val fraction: Float get() = progress.value
 
     val isActive: Boolean get() = galleryId != null
 
-    /** Records the tapped card's bounds; the animation starts from 0. */
-    fun begin(id: Long, bounds: Rect) {
+    /**
+     * Records the tapped card's bounds; the animation starts from 0.
+     *
+     * @param cover whatever the card drew -- a URL string, or a downloaded
+     *   [java.io.File]. Null when the card had no cover to show.
+     */
+    fun begin(id: Long, bounds: Rect, cover: Any? = null) {
         galleryId = id
         originBounds = bounds
+        coverSource = cover
         returning = false
         progress = Animatable(0f)
+
+        // Started here rather than from the composable, so that replacing the
+        // placeholder with the real cover cannot cancel it. See [scope].
+        expansion?.cancel()
+        expansion = scope.launch {
+            progress.animateTo(1f, tween(SharedMotion.EXPAND, easing = FastOutSlowInEasing))
+        }
     }
 
-    /** Call from the detail screen once it has laid out. */
-    suspend fun expand(durationMillis: Int = SharedMotion.EXPAND) {
-        progress.animateTo(1f, tween(durationMillis, easing = FastOutSlowInEasing))
+    /**
+     * Runs the cover from the card's geometry to its final box.
+     *
+     * Idempotent, and that is load-bearing: the detail screen calls this from
+     * whichever cover is composed, and with two of them the second call would
+     * otherwise restart an animation that is already halfway done -- the same
+     * double pop this field was hoisted out of the composable to fix. Returning
+     * early on anything already at or past 1 leaves the first run in charge.
+     */
+    fun expand(durationMillis: Int = SharedMotion.EXPAND) {
+        // Nothing to do when [begin] already started the run, which is the normal
+        // path. Kept for callers that open a cover without a tap behind it.
+        if (progress.value >= 1f || expansion?.isActive == true) return
+
+        expansion?.cancel()
+        expansion = scope.launch {
+            progress.animateTo(1f, tween(durationMillis, easing = FastOutSlowInEasing))
+        }
     }
 
     /** Call when the detail screen starts popping. */
@@ -64,7 +173,14 @@ class SharedGalleryTransition {
         progress.animateTo(0f, tween(durationMillis, easing = FastOutSlowInEasing))
     }
 
-    /** Releases the hand-off so the next tap starts from scratch. */
+    /**
+     * Releases the hand-off so the next tap starts from scratch.
+     *
+     * [coverSource] is deliberately left in place. The detail screen reads it
+     * while it is being disposed -- its loading placeholder is torn down after
+     * `onDispose` runs -- so clearing it here would blank the cover for the last
+     * frames of the exit. The next `begin` overwrites it regardless.
+     */
     fun clear() {
         galleryId = null
         originBounds = null

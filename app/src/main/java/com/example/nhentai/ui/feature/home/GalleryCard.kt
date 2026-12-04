@@ -40,17 +40,8 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.model.Language
+import com.example.nhentai.ui.navigation.shared.MAX_THUMBNAIL_PX
 import com.example.nhentai.ui.theme.NhentaiTheme
-
-/**
- * Decode bound, in pixels, for a cover bitmap.
- *
- * The API serves 250x354 thumbnails. Decoding above that only allocates pixels
- * that were never in the source, and every extra pixel is permanent memory-cache
- * residency. 320 sits just above the source width so high-density screens stay
- * sharp without inflating each bitmap to ~2 MB.
- */
-private const val MAX_THUMBNAIL_PX = 320
 
 /**
  * Single grid cell.
@@ -59,12 +50,14 @@ private const val MAX_THUMBNAIL_PX = 320
  * ratio before the image loads, so scrolling never jumps as thumbnails arrive.
  *
  * [onClick] receives the card's bounds in root coordinates so the detail cover
- * can grow out of exactly this rectangle.
+ * can grow out of exactly this rectangle, and whatever the card was drawing as
+ * its cover so the detail screen can show that same image while its data is
+ * still loading.
  */
 @Composable
 fun GalleryCard(
     gallery: Gallery,
-    onClick: (bounds: Rect) -> Unit,
+    onClick: (bounds: Rect, cover: Any) -> Unit,
     modifier: Modifier = Modifier,
     showThumbnail: Boolean = true,
     /**
@@ -104,7 +97,11 @@ fun GalleryCard(
             .combinedClickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
-                onClick = { onClick(bounds) },
+                // The cover travels with the tap so the detail screen can draw
+                // this exact image while it waits for its own data. Whatever the
+                // card itself loaded, so the two requests match and Coil serves
+                // it from the memory cache rather than decoding again.
+                onClick = { onClick(bounds, coverFile ?: gallery.thumbnailUrl) },
                 onLongClick = onLongClick,
             ),
     ) {
@@ -277,7 +274,7 @@ private fun GalleryCardPreview() {
                 isBlacklisted = false,
                 language = Language.ENGLISH,
             ),
-            onClick = {},
+            onClick = { _, _ -> },
             modifier = Modifier.padding(8.dp),
         )
     }

@@ -197,6 +197,8 @@
     <string name="settings_prefetch_count_off_desc">Off — each page loads when you reach it.</string>
     <string name="settings_prefetch_count_desc">How many pages ahead to load while you read.</string>
     <string name="settings_prefetch_off">Off</string>
+    <string name="settings_dim_title">Dim reader</string>
+    <string name="settings_dim_desc">Darkens pages so the screen is easier on the eyes in a dark room.</string>
 
     <!-- Settings: storage -->
     <string name="storage_msg_cache_cleared">Image cache cleared</string>

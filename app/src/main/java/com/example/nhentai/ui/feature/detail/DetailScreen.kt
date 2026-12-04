@@ -274,12 +274,7 @@ fun DetailRoute(
     ) { innerPadding ->
         when {
             uiState.isLoading && uiState.detail == null -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+                LoadingCover(transition = transition)
             }
 
             uiState.error != null && uiState.detail == null -> {
@@ -306,6 +301,59 @@ fun DetailRoute(
                 )
             }
         }
+    }
+}
+
+/**
+ * What the detail screen shows while its data is still on the way.
+ *
+ * Just the cover.
+ *
+ * # Why not a spinner
+ *
+ * A centred progress indicator is the one thing on this screen that has nothing
+ * to do with a gallery: it appears at the middle of an empty page, announces
+ * nothing about what is coming, and -- because the real content then lays itself
+ * out around it -- makes the layout jump into place afterwards. It also competes
+ * with the shared-element animation that is already running: the card is growing
+ * into this screen at the very moment the spinner appears in the middle of it.
+ *
+ * # Why the cover is available at all
+ *
+ * The grid already decoded and cached this exact image, and the tap handed the
+ * source over in [SharedGalleryTransition.coverSource]. Re-issuing that request
+ * hits the memory cache, so there is no network wait and nothing to observe --
+ * the cover is simply there, at the card's geometry, and [HeroCover] grows it into
+ * the final box while the request for the gallery's own detail runs alongside.
+ *
+ * The rest of the page is left blank rather than drawn as placeholder blocks. It
+ * arrives within the same moment in practice, and a page of grey rectangles is a
+ * bigger visual event than the brief emptiness it covers.
+ *
+ * # The fallback
+ *
+ * Asked for without a source -- a deep link, or a tap that carried no cover --
+ * this is a plain dark background, which is what the detail screen sits on anyway.
+ * Nothing indicates progress in that case, on the grounds that a cover appearing
+ * is a better "it loaded" signal than a spinner vanishing.
+ */
+@Composable
+private fun LoadingCover(transition: SharedGalleryTransition) {
+    val galleryId = transition.galleryId
+    val cover = transition.coverSource
+
+    if (galleryId != null && cover != null) {
+        HeroCover(
+            transition = transition,
+            galleryId = galleryId,
+            imageSource = cover,
+            contentDescription = null,
+            heightFraction = 4f / 3f,
+            expandedCorner = 0.dp,
+            collapsedCorner = 12.dp,
+        )
+    } else {
+        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
     }
 }
 

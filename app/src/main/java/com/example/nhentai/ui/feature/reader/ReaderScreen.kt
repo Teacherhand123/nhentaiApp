@@ -420,6 +420,24 @@ private fun ReaderContent(
                 modifier = Modifier.padding(bottom = 24.dp),
             )
         }
+
+        // The dim mask, above the artwork but below the chrome.
+        //
+        // Placed after the content Box and before the page indicator so the
+        // indicator keeps its full contrast: dimming the one piece of text on
+        // screen would make the reader darker but not more readable. The mask
+        // covers the viewport rather than each page, so zooming and panning do
+        // not open an undimmed strip at the edges -- the page is clipped to a
+        // solid black canvas anyway, so there is nothing there to preserve.
+        if (state.dimEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // No pointer input: a tap has to reach the page underneath,
+                    // or immersive mode could not be toggled while dimmed.
+                    .background(Color.Black.copy(alpha = DIM_ALPHA)),
+            )
+        }
     }
 }
 
@@ -476,6 +494,18 @@ private fun ReaderPageContent(
 /** Zoom limits for a page. */
 private const val MIN_ZOOM = 1f
 private const val MAX_ZOOM = 3f
+
+/**
+ * Opacity of the dim mask drawn over the artwork, when enabled.
+ *
+ * 45% black: enough to take the glare off a white page in a dark room, and light
+ * enough that the drawing underneath is still legible. Anything above roughly 60%
+ * starts to crush the line art rather than soften it.
+ *
+ * A constant rather than a user setting -- one switch, one amount. A slider here
+ * would mean the choice has to be made in the dark it exists for.
+ */
+private const val DIM_ALPHA = 0.45f
 
 /**
  * Width-to-height ratio, as `Modifier.aspectRatio` expects it.

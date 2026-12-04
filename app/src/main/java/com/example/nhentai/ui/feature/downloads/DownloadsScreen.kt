@@ -92,7 +92,7 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  */
 @Composable
 fun DownloadsRoute(
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: DownloadsViewModel = hiltViewModel(),
@@ -193,7 +193,7 @@ fun DownloadsRoute(
 private fun DownloadsContent(
     uiState: DownloadsUiState,
     gridState: LazyGridState,
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     onCancel: (Long) -> Unit,
     onDelete: (Long) -> Unit,
     onResume: (Long) -> Unit,
@@ -280,7 +280,7 @@ private fun DownloadsContent(
                     items(uiState.entries, key = { it.galleryId }) { entry ->
                         DownloadCard(
                             entry = entry,
-                            onClick = { bounds -> onGalleryClick(entry.galleryId, bounds) },
+                            onClick = { bounds, cover -> onGalleryClick(entry.galleryId, bounds, cover) },
                             onCancel = { onCancel(entry.galleryId) },
                             onResume = { onResume(entry.galleryId) },
                             onRequestDelete = { pendingDelete = it },
@@ -318,7 +318,7 @@ private fun DownloadsContent(
 @Composable
 private fun DownloadCard(
     entry: DownloadEntry,
-    onClick: (Rect) -> Unit,
+    onClick: (Rect, Any) -> Unit,
     onCancel: () -> Unit,
     onResume: () -> Unit,
     onRequestDelete: (DownloadEntry) -> Unit,
@@ -334,7 +334,7 @@ private fun DownloadCard(
             // folder with pages still missing would show a half-empty book. An
             // incomplete card's badge is its cancel button, so that tap is routed
             // there instead of doing nothing.
-            onClick = { bounds -> if (entry.isDownloaded) onClick(bounds) },
+            onClick = { bounds, cover -> if (entry.isDownloaded) onClick(bounds, cover) },
             // Deleting is a long press on the card itself, for every state --
             // finished, in flight, or interrupted. The corner badge belongs to
             // whatever the card is doing right now (resume, cancel), and deleting

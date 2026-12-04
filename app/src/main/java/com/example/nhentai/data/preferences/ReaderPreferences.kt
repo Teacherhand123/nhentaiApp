@@ -3,6 +3,7 @@ package com.example.nhentai.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -38,6 +39,20 @@ data class ReaderSettings(
      * traffic on prefetching picks `0`.
      */
     val prefetchPageCount: Int = 1,
+    /**
+     * Darkens the artwork in the reader.
+     *
+     * A 45% black scrim over the whole page area, for reading in the dark: a
+     * white page at full brightness in a black room is painful, and the system
+     * brightness slider is already at its floor for most people who want this. A
+     * mask is the only control that goes below it.
+     *
+     * A switch rather than a slider on purpose. The useful range is narrow and
+     * the whole setting exists for one situation, so a single step is the whole
+     * choice; a slider would be a control to fiddle with in the dark rather than
+     * a fix. The amount itself lives in the reader, as `DIM_ALPHA`.
+     */
+    val dimEnabled: Boolean = false,
 )
 
 /**
@@ -63,6 +78,7 @@ class ReaderPreferences @Inject constructor(
         .map { prefs ->
             ReaderSettings(
                 prefetchPageCount = prefs[KEY_PREFETCH_COUNT] ?: 1,
+                dimEnabled = prefs[KEY_DIM_ENABLED] ?: false,
             )
         }
 
@@ -70,8 +86,13 @@ class ReaderPreferences @Inject constructor(
         dataStore.edit { it[KEY_PREFETCH_COUNT] = count.coerceIn(MIN_PREFETCH, MAX_PREFETCH) }
     }
 
+    suspend fun setDimEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_DIM_ENABLED] = enabled }
+    }
+
     private companion object {
         val KEY_PREFETCH_COUNT = intPreferencesKey("prefetch_page_count")
+        val KEY_DIM_ENABLED = booleanPreferencesKey("dim_enabled")
 
         const val MIN_PREFETCH = 0
         const val MAX_PREFETCH = 3

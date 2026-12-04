@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -80,6 +82,31 @@ class ReaderViewModel @Inject constructor(
 
     init {
         load()
+        observeDim()
+    }
+
+    /**
+     * Keeps [ReaderUiState.dimEnabled] in step with the preference.
+     *
+     * Subscribed here rather than read once at load: the reader can be left in the
+     * back stack while the user changes the switch, and coming back to a screen
+     * that still draws the old mask would be a setting that only half applied. The
+     * flow is collected for the life of the view model and writes a single boolean,
+     * so keeping it live costs nothing.
+     *
+     * The initial value would otherwise be `false` for one frame -- long enough to
+     * draw the artwork undimmed and then blink a mask over it -- so the state is
+     * updated as soon as DataStore emits, before the pages finish loading.
+     */
+    private fun observeDim() {
+        viewModelScope.launch {
+            preferences.settings
+                .map { it.dimEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    _uiState.update { it.copy(dimEnabled = enabled) }
+                }
+        }
     }
 
     fun load() {

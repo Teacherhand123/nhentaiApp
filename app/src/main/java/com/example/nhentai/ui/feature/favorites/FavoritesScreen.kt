@@ -67,7 +67,7 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  */
 @Composable
 fun FavoritesRoute(
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     onSignInClick: () -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
@@ -187,7 +187,7 @@ private fun FavoritesContent(
     uiState: FavoritesUiState,
     gridState: LazyGridState,
     onSignInClick: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     onToggle: (Long) -> Unit,
     onFirst: () -> Unit,
     onPrevious: () -> Unit,
@@ -300,7 +300,7 @@ private fun FavoritesContent(
                             FavoriteCard(
                                 gallery = gallery,
                                 isUpdating = gallery.id in uiState.updatingIds,
-                                onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
+                                onClick = { bounds, cover -> onGalleryClick(gallery.id, bounds, cover) },
                                 onToggle = { onToggle(gallery.id) },
                             )
                         }
@@ -337,7 +337,7 @@ private fun FavoritesContent(
 private fun FavoriteCard(
     gallery: Gallery,
     isUpdating: Boolean,
-    onClick: (Rect) -> Unit,
+    onClick: (Rect, Any) -> Unit,
     onToggle: () -> Unit,
 ) {
     Box {

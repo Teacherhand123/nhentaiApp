@@ -190,10 +190,12 @@ fun NhentaiApp(
         ) {
             topLevelDestination(Destination.Home.route) {
                 HomeRoute(
-                    onGalleryClick = { galleryId, bounds ->
+                    onGalleryClick = { galleryId, bounds, cover ->
                         // Record the tapped card's geometry before navigating so the
-                        // detail cover can grow out of exactly that rectangle.
-                        sharedTransition.begin(galleryId, bounds)
+                        // detail cover can grow out of exactly that rectangle, and
+                        // the cover it was drawing so that rectangle has an image
+                        // in it before the detail's own data arrives.
+                        sharedTransition.begin(galleryId, bounds, cover)
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
                     },
                     // The button at the top of Home opens a dialog for typing the
@@ -213,8 +215,8 @@ fun NhentaiApp(
                     // into the reader: the cover grows out of the tapped card, and
                     // there is somewhere to land if the user meant to inspect it
                     // first.
-                    onGalleryClick = { galleryId, bounds ->
-                        sharedTransition.begin(galleryId, bounds)
+                    onGalleryClick = { galleryId, bounds, cover ->
+                        sharedTransition.begin(galleryId, bounds, cover)
                         navController.navigate(
                             Destination.GalleryDetail.createRoute(galleryId, offline = true),
                         )
@@ -241,16 +243,16 @@ fun NhentaiApp(
                 popExitTransition = { accountSubPopExit() },
             ) {
                 SearchRoute(
-                    onGalleryClick = { galleryId, bounds ->
-                        sharedTransition.begin(galleryId, bounds)
+                    onGalleryClick = { galleryId, bounds, cover ->
+                        sharedTransition.begin(galleryId, bounds, cover)
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
                     },
                 )
             }
             topLevelDestination(Destination.Favorites.route) {
                 FavoritesRoute(
-                    onGalleryClick = { galleryId, bounds ->
-                        sharedTransition.begin(galleryId, bounds)
+                    onGalleryClick = { galleryId, bounds, cover ->
+                        sharedTransition.begin(galleryId, bounds, cover)
                         navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
                     },
                     // Signing in lives in Settings, not on this screen: the account

@@ -197,6 +197,8 @@
     <string name="settings_prefetch_count_off_desc">关闭 — 每页在翻到时才加载。</string>
     <string name="settings_prefetch_count_desc">阅读时提前加载后面多少页。</string>
     <string name="settings_prefetch_off">关闭</string>
+    <string name="settings_dim_title">压暗阅读器画面</string>
+    <string name="settings_dim_desc">让画面变暗，在黑暗环境下看屏幕不刺眼。</string>
 
     <!-- Settings: storage -->
     <string name="storage_msg_cache_cleared">图片缓存已清除</string>

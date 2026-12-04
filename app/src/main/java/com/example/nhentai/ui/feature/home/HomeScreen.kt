@@ -79,7 +79,7 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  */
 @Composable
 fun HomeRoute(
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     /**
      * Opens the search screen for a query typed in the dialog.
      *
@@ -278,7 +278,7 @@ private fun HomeContent(
     uiState: HomeUiState,
     /** Opens the search dialog. */
     onSearchClick: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     /** Pull-to-refresh: re-fetches the page the feed is showing. */
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
@@ -419,7 +419,7 @@ private fun HomeContent(
                 ) { gallery ->
                     GalleryCard(
                         gallery = gallery,
-                        onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
+                        onClick = { bounds, cover -> onGalleryClick(gallery.id, bounds, cover) },
                     )
                 }
             }

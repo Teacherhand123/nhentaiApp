@@ -85,7 +85,7 @@ import com.example.nhentai.ui.navigation.rememberChromeVisibility
  */
 @Composable
 fun SearchRoute(
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: SearchViewModel = hiltViewModel(),
@@ -189,7 +189,7 @@ private fun SearchContent(
     onLast: () -> Unit,
     onGoToPage: (Int) -> Unit,
     onRetry: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     gridState: LazyGridState,
     chromeFraction: Float,
     modifier: Modifier = Modifier,
@@ -477,7 +477,7 @@ private fun Results(
     gridState: LazyGridState,
     onExampleClick: (String) -> Unit,
     onRetry: () -> Unit,
-    onGalleryClick: (galleryId: Long, bounds: Rect) -> Unit,
+    onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any) -> Unit,
     topInset: Dp,
     bottomInset: Dp,
 ) {
@@ -559,7 +559,7 @@ private fun Results(
                 items(uiState.galleries, key = { it.id }) { gallery ->
                     GalleryCard(
                         gallery = gallery,
-                        onClick = { bounds -> onGalleryClick(gallery.id, bounds) },
+                        onClick = { bounds, cover -> onGalleryClick(gallery.id, bounds, cover) },
                     )
                 }
             }

@@ -184,6 +184,9 @@ fun SettingsSectionRoute(
                 onPrefetchPageCountChange = { count ->
                     scope.launch { readerPreferences.setPrefetchPageCount(count) }
                 },
+                onDimEnabledChange = { enabled ->
+                    scope.launch { readerPreferences.setDimEnabled(enabled) }
+                },
             )
 
             SettingsSectionKey.STORAGE -> StorageSettingsSection(

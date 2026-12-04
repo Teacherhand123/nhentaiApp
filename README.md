@@ -273,9 +273,40 @@ at page granularity and a saved gallery is readable with no network at all.
 - **Connectivity is checked explicitly** before queueing and again before fetching,
   because Android's network constraints only report that an interface is up — a device
   behind a proxy that has stopped running satisfies them while every request fails.
-- **Metadata is written before any page is fetched**, so an interrupted run leaves a
-  folder the downloads screen can describe, resume or delete rather than an invisible
-  one.
+- **The worker writes metadata before it fetches any page**, so a run interrupted
+  mid-transfer leaves a folder the downloads screen can describe, resume or delete
+  rather than an invisible one.
+
+  The writer is the worker, not the call that queues it, and that gap is worth being
+  precise about because it is the one place this ordering does not protect anything.
+  `download()` only probes, checks the quota and enqueues; nothing touches the disk.
+  The folder is born inside `writeMeta`, several awaits into `doWork`. So between the
+  tap and that write there is no folder, no metadata, and no pages:
+
+  | Stage | Disk | Why it can take time |
+  | --- | --- | --- |
+  | Queued, constraint unmet | empty | WorkManager waits for a system broadcast; **no upper bound** |
+  | Worker running, probing | empty | short timeout, seconds at most |
+  | Worker running, fetching the detail | empty | the shared client allows 30s per attempt |
+  | `writeMeta` runs | folder appears | — |
+
+  The first row is the long one. A download queued in a tunnel, on a plane, or with
+  Wi-Fi off sits in `ENQUEUED` until the platform says the network is back — minutes or
+  hours, and nothing here can shorten it. The third row is bounded but still seconds,
+  and only reachable when the route *works*: an unreachable server fails the probe
+  first and takes the `ensureDescribable` path instead.
+
+  Nothing is lost in that window. The card is drawn from WorkManager, not from the
+  folders — a queued coordinator is found by its per-gallery tag before it has
+  published any progress — so the tap is acknowledged immediately with an
+  indeterminate ring and a `Gallery {id}` placeholder title. The empty folder, when
+  there is one, is skipped by the snapshot rather than drawn as a ghost entry, and the
+  queued work survives the process being killed, so the card comes back on the next
+  launch.
+
+  What the gap does cost is feedback during it. `Started` is raised at the tap and the
+  outcome may not arrive for hours, so a download queued behind an unmet constraint is
+  announced once and then silent until it either begins or gives up.
 - **Progress is published by the worker**, not measured by the UI. The downloads screen
   used to walk the gallery folder twice a second per running download to count pages;
   the worker already knows that number and now reports it through `setProgress`.

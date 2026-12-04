@@ -63,6 +63,16 @@ data class ReaderUiState(
      * only artwork. Toggled by tapping the image.
      */
     val isImmersive: Boolean = false,
+    /**
+     * Draws a 45% black mask over the artwork.
+     *
+     * Mirrored from [com.example.nhentai.data.preferences.ReaderSettings.dimEnabled]
+     * rather than read from the preference directly at the draw site. The screen
+     * already has this state object, and a second subscription to the same
+     * DataStore inside the reader would be two flows describing one value -- with
+     * no guarantee they arrive in the same frame.
+     */
+    val dimEnabled: Boolean = false,
 ) {
     val pageCount: Int get() = pages.size
     val hasPages: Boolean get() = pages.isNotEmpty()

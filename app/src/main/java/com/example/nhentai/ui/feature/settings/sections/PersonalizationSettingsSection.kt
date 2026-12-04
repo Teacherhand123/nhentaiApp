@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Brightness4
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.FilterChip
@@ -46,6 +47,7 @@ fun PersonalizationSettingsSection(
     onNeutralSurfacesChange: (Boolean) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onPrefetchPageCountChange: (Int) -> Unit,
+    onDimEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // No title: the screen's own heading already says "Personalization".
@@ -136,6 +138,26 @@ fun PersonalizationSettingsSection(
                 Switch(
                     checked = theme.neutralSurfaces,
                     onCheckedChange = onNeutralSurfacesChange,
+                )
+            },
+        )
+
+        SettingsDivider()
+
+        // Sits directly under Appearance: it is the same kind of control -- how
+        // the screen looks -- but scoped to the reader rather than the whole app.
+        //
+        // A switch rather than a slider: the setting exists for one situation --
+        // reading in the dark -- and has one useful amount. See
+        // [ReaderSettings.dimEnabled].
+        SettingsRow(
+            title = stringResource(R.string.settings_dim_title),
+            description = stringResource(R.string.settings_dim_desc),
+            icon = Icons.Outlined.DarkMode,
+            trailing = {
+                Switch(
+                    checked = settings.dimEnabled,
+                    onCheckedChange = onDimEnabledChange,
                 )
             },
         )
