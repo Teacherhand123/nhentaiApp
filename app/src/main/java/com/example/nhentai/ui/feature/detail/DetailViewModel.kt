@@ -48,7 +48,7 @@ class DetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val galleryId: Long = savedStateHandle.get<Long>(ARG_GALLERY_ID) ?: 0L
+    val galleryId: Long = savedStateHandle.get<Long>(ARG_GALLERY_ID) ?: 0L
 
     /**
      * True when opened from the downloads screen.
@@ -246,6 +246,69 @@ class DetailViewModel @Inject constructor(
 
     fun toggleJapaneseTitle() {
         _uiState.update { it.copy(showJapaneseTitle = !it.showJapaneseTitle) }
+    }
+
+    /**
+     * Reports that the title was put on the clipboard.
+     *
+     * The clipboard itself is written by the screen: `ClipboardManager` is an
+     * Android object, and keeping it out of here leaves this class free of a
+     * `Context` it would otherwise have to hold just for one call. What the view
+     * model does own is the *notice*, because a long press with no feedback reads
+     * as a gesture that did not register.
+     *
+     * The effects channel is buffered and every `send` here is wrapped in a
+     * launch, for the same reason as everywhere else on this screen: `trySend`
+     * would drop the message when the buffer was momentarily full, and a copy that
+     * silently said nothing is exactly the case this is here to avoid.
+     */
+    fun onTitleCopied() {
+        viewModelScope.launch { _effects.send(DetailEffect.ShowMessage(DetailMessage.TitleCopied)) }
+    }
+
+    /**
+     * Adds [tag] to the selection, or removes it when it is already there.
+     *
+     * Picking a tag is also what *enters* selection mode -- see
+     * [DetailUiState.selectedTagIds]. There is deliberately no separate "start
+     * selecting" call: the gesture is a long press on a tag, and the tag it was
+     * pressed on is already the first thing selected.
+     *
+     * Removing the last tag leaves selection mode, which is why an empty set is a
+     * legal state rather than something to guard against: backing out of the mode
+     * is the same operation as deselecting its last member.
+     */
+    fun toggleTagSelection(tag: Tag) {
+        _uiState.update { state ->
+            val next = if (tag.id in state.selectedTagIds) {
+                state.selectedTagIds - tag.id
+            } else {
+                state.selectedTagIds + tag.id
+            }
+            state.copy(selectedTagIds = next)
+        }
+    }
+
+    /** Leaves selection mode and drops the selection with it. */
+    fun clearTagSelection() {
+        _uiState.update { it.copy(selectedTagIds = emptySet()) }
+    }
+
+    /**
+     * Opens a search for everything picked so far.
+     *
+     * The selection is cleared as the search is opened, not left behind: coming
+     * back from the results should land on the gallery, not on a mode the user
+     * has just finished with.
+     */
+    fun searchSelectedTags() {
+        val query = _uiState.value.selectedTagsQuery
+        if (query.isBlank()) return
+
+        viewModelScope.launch {
+            _effects.send(DetailEffect.OpenSearch(query))
+            _uiState.update { it.copy(selectedTagIds = emptySet()) }
+        }
     }
 
     /**

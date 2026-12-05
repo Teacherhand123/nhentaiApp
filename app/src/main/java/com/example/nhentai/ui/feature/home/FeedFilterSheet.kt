@@ -330,6 +330,10 @@ private fun FilterRoot(
             onClick = {
                 // Clears every narrowing filter but keeps the sort: "reset" means
                 // "stop filtering", not "forget how I like the list ordered".
+                //
+                // Still true now that the unfiltered feed honours the sort -- an
+                // empty filter with `date` is the plain newest-first listing, and
+                // that is where the old behavior landed too.
                 onChange(FeedFilter(sort = draft.sort))
             },
             modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),

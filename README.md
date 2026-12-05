@@ -10,13 +10,19 @@ Jetpack Compose.
 Browsing, filtering and offline reading are complete:
 
 - **Home feed** — newest-first, paginated, with a filter that narrows by language,
-  page count, upload age and sort order. The filter persists between launches.
+  page count, upload age and sort order. All four reach the request, including the
+  sort on the unfiltered feed — see [Feed filtering](#feed-filtering). The filter
+  persists between launches.
 - **Search** — the site's own query syntax, parsed and colour-coded locally so a
   malformed term is pointed at rather than silently returning nothing. Typing never
   spends a request; a query runs when the keyboard's search key is pressed. A search
   **inherits the feed's filter** — see [The search screen inherits the feed's
   filter](#the-search-screen-inherits-the-feeds-filter).
-- **Gallery detail** — tags grouped by kind, page thumbnails, related galleries.
+- **Gallery detail** — tags grouped by kind, page thumbnails, related galleries,
+  and a [shared cover transition](#shared-cover-transition) from and back to list cards.
+  The title can be long-pressed to copy it; a long press on a tag starts a
+  [multi-tag selection](#multi-tag-search-from-the-detail-screen) that searches
+  several tags at once.
 - **Reader** — continuous scroll, pinch-to-zoom, prefetching (0–3 pages ahead, see
   [Prefetching](#prefetching)), remembered position, and a tap-to-toggle **immersive
   mode** that hides the system bars and the status-bar scrim.
@@ -192,6 +198,48 @@ left, and nothing on screen said a new page was coming.
 replaced only when the new page arrives — clearing it would empty the grid for the
 duration and leave nothing for the scroll container to measure against.
 
+#### The branch has to come before the empty state
+
+The skeleton lives in a `when` whose other branches are the error view and the two
+empty views. `(isLoading && galleries.isEmpty()) || isPageLoading` therefore has to be
+the *first* branch: a request in flight has no galleries, so it matched
+`galleries.isEmpty()` and the screen showed "No galleries — refresh" over a request
+that was still running. That message is advice, and "widen the filter" is a lie while
+the answer is on its way.
+
+A filter change was the same bug from the other end: `applyFilter` cleared the list
+before reloading it, so by the time `loadPage` asked whether this was a first load the
+answer was always "no" — it reported a page jump, the pager spun, and the grid stayed
+empty. It no longer clears the list; the flags decide, and the skeleton follows.
+
+### Shared cover transition
+
+Navigation Compose exposes no cross-destination `SharedTransitionLayout` bridge, and
+the detail screen renders its cover from two places in succession (a loading skeleton
+while the payload is in flight, then the real detail content). Both covers therefore
+observe a single `Animatable` held outside `NavHost` in `SharedGalleryTransition`.
+
+- **Expand.** Tapping a grid card records its root bounds (`originBounds`), cover
+  source and title before navigating, and starts a 320 ms expand (`SharedMotion.EXPAND`).
+  `HeroCover` interpolates from `originBounds` to the detail cover box, eases its
+  corner radius from `12.dp` to `0.dp`, and fades in over the first `0f -> 0.2f` of
+  `progress` (`EXPAND_FADE_END`) so lift-off from the card has no abrupt frame-0 pop.
+- **Return.** `DetailRoute` intercepts system back via `BackHandler` whenever a
+  matching cover is visible on screen, starts `startCollapse()` (`SharedMotion.COLLAPSE`,
+  280 ms) and pops the back stack. `DetailTransitions.sharedPopExit()` fades the rest of
+  the detail screen out over 220 ms so the grid underneath is visible before the cover
+  lands.
+- **Root overlay and page-bar occlusion.** The return animation runs in
+  `SharedGalleryReturnOverlay` above `NavHost` rather than inside `DetailRoute` —
+  otherwise the shrinking cover would fade out with the exiting screen and be clipped by
+  the detail scroll container. It starts from `targetBounds` (the cover's live
+  on-screen bounds, preserving scroll offset) and fades out over the final `0.2f -> 0f`
+  (`COLLAPSE_FADE_START`) as it settles onto the card and its page-count badge. The
+  overlay clips out `PageBar`'s capsule (`pageBarBounds`, `PathOperation.Difference`),
+  so cards sitting behind the floating page bar return underneath it without flashing.
+- **Fallback.** Deep links, related-gallery navigation, error states without a cover,
+  and detail screens scrolled completely past the cover fall back to the plain fade.
+
 ### Release builds are minified
 
 `release` runs R8 with resource shrinking: the APK is ~2 MB against ~22 MB unshrunk.
@@ -247,7 +295,23 @@ Four groups, each optional, composed into a single `/search` query:
 | Upload age | `uploaded:<3d` | See the caveat below |
 | Sort | *(separate `sort` parameter)* | Newest / Today / This week / This month / All time |
 
-With no terms set the app asks `/galleries` instead, which is the plain listing.
+#### The sort is a search, too
+
+`GET /api/v2/galleries` **ignores `sort` entirely.** Sending
+`?sort=popular-today` gets back the same id-descending list as sending nothing at all —
+verified against the live API, and against `/search`, which ranks the identical values
+by favourites. A feed whose only filter was "popular today" therefore came back
+newest-first, which is a control that does nothing.
+
+So the sort decides the endpoint, not just a parameter. `date` keeps the plain listing
+(that is what it returns anyway, and it is the cheaper route); anything else goes
+through `/search`, which is what an unfiltered search *is*. `/search` rejects a blank
+`query` with a 400, so a sort with nothing else in it sends a term that excludes a
+language which cannot exist — `-language:"zz-no-such-language"` — and matches
+everything. Verified live: `total` comes back at the server's 500-result cap, ordered by
+favourites.
+
+With no terms set and `date`, the app asks `/galleries` instead, which is the plain listing.
 
 ### The search screen inherits the feed's filter
 
@@ -422,6 +486,17 @@ scrollable — sixty cells is a full page, so there is genuinely something to sc
 and the drag bubbles to the wrapper once the list is at the top, which is what keeps a
 load that looks stuck recoverable without waiting it out.
 
+#### The wrapper clips, and has to
+
+`PullToRefreshBox` parks its indicator by translating it a full container height
+*upwards* — `distanceFraction` is 0 until a drag starts, so
+`translationY = -containerHeight` — and relies on its own bounds to cut it off. A plain
+`Box` does not clip. Every list here reserves a couple of hundred pixels of
+`contentPadding.top` for the floating buttons, so that "outside the box" is visible
+space: a stray spinner ring hung in the gap above the first card, on Home and on
+Favourites. `clipToBounds()` is what makes the parking position actually hidden, and it
+changes nothing once a drag begins — the indicator then moves down into the box.
+
 On Downloads it is the *only* way to re-read the folders on demand. The saved list used
 to keep a 30-second grace period, which meant leaving the tab and coming back minutes
 later paid for a full rescan — listing every directory, counting every page file,
@@ -543,6 +618,73 @@ and a text field gives neither enough room — an earlier version squeezed the c
 Everything typed in the dialog stays local to it. Nothing reaches the view model until
 it is confirmed, so the header behind it cannot flip into its full-width editing layout
 halfway through a word.
+
+---
+
+## The detail screen
+
+A cover, the title, a metadata row, the tags grouped by kind, a page preview strip and
+a strip of related galleries — with the actions that are about *this* gallery stacked
+as round buttons in the corner.
+
+### Copying the title
+
+A long press on the title puts it on the clipboard, and a banner says so. What is
+copied is what is **on screen**: the title drawn depends on the language toggle, and a
+copy that handed back the other one would be a copy of something the user is not
+looking at.
+
+Not a `SelectionContainer`: the title sits on a scrim over artwork, and selection
+handles plus a floating toolbar over the cover every time it is touched would be
+chrome for the one operation anyone performs on it.
+
+### Multi-tag search from the detail screen
+
+A long press on any tag starts a selection; further long presses add or remove tags.
+Selected chips keep their kind's tint — that tint is what says *what kind of tag* it is
+— and gain a ring in the theme accent, so a selected chip is still readable as the tag
+it was. Clicking a tag still runs a single-tag search, so the long press is what
+distinguishes the two.
+
+The search button appears above the stack for as long as anything is selected, and
+backing out collapses it: `selectedTagIds` being non-empty *is* the mode, so "a tag is
+chosen" and "the screen is picking tags" cannot disagree. Back is handled after the
+shared-element handler above it, so the gesture leaves the mode before it leaves the
+screen.
+
+Searching joins the picked tags with spaces, which the server reads as an AND, ordered
+by kind so the query reads the way the tag list does. That is why picking a category
+together with a second category finds nothing — an AND of two exclusive facts is empty,
+the same reason [the filter composition](#the-search-screen-inherits-the-feeds-filter)
+is careful about not double-adding a field.
+
+The query is a string on the destination, so the search screen needs no notion of "a
+set of tags" at all: the stack above the field already accepts any query.
+
+### The action stack
+
+Top to bottom: the multi-tag search (when picking), Read, Favourite, Download — the
+more often a control is reached for, the lower it sits. Each enters by popping out of
+its own centre, 60 ms after the one above it, so the stack assembles instead of
+arriving as a block.
+
+Two things about that are load-bearing and were both wrong at first.
+
+**The column must not be wrapped in `if (detail != null)`.** `AnimatedVisibility` runs
+its entrance when `visible` goes false → true, but a child that is *first composed*
+already visible is simply there. Wrapping the column in the same condition that decides
+whether its buttons are visible meant the whole stack appeared in one frame, at the
+moment the payload landed, and none of the pops ran.
+
+**`AnimatedContent` inside a FAB has to have its size animation switched off.** It
+defaults to a non-null `SizeTransform`, so it animates its *measured* size towards the
+incoming content — and a `FloatingActionButton` is laid out from that size. Swapping a
+book glyph for a two-digit page number resized the button mid-transition, which shifted
+the whole stack sideways for the length of the animation, and shrank the visual scale
+change to the few pixels between two similar boxes so that the pop looked like it was
+not happening at all. The content is now measured in a fixed 56 dp slot and the
+`SizeTransform` is dropped (`clip = false`), so the box is constant and the scale is
+all that moves.
 
 ---
 
@@ -730,6 +872,20 @@ tall enough). Three tones decide the colours:
 `Error` is deliberately the fixed red rather than the user's accent: an error tinted
 with the accent stops reading as an error, which is the same reason the theme pins its
 error role.
+
+#### The container has to actually be a container
+
+The accent palette is built by placing each role in a luminance band, and the container
+pair had been placed wrong: `primaryContainer` at 0.88 against `onPrimaryContainer` at
+0.20. 0.88 is not a light fill, it is the accent itself at near-full lightness — so a
+container banner drew dark text of the *same hue* on a nearly-as-light fill, about 0.4
+luminance apart with no chroma difference to separate them, and "Title copied" looked
+like text in the background colour. The pair moved together to the bands Material's own
+schemes use: the container into the 0.9s, the text into the 0.1s-0.2s, in both themes.
+
+The banner also names `onContainer` on its own `Text` rather than inheriting the
+surface's `contentColor`. It inherits correctly, but a banner is one line read for half
+a second: there is no context to recover a wrong colour from.
 
 ### One queue
 

@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideOutHorizontally
 import androidx.navigation.NavBackStackEntry
+import com.example.nhentai.ui.navigation.shared.SharedMotion
 
 /**
  * Shared transition timings and easing for the whole navigation graph.
@@ -127,6 +128,20 @@ object DetailTransitions {
             animationSpec = tween(
                 durationMillis = NavMotion.POP_DURATION,
                 easing = NavMotion.accelerate,
+            ),
+        )
+
+    /**
+     * Pop exit used while the shared cover is shrinking back on the root overlay.
+     *
+     * Clears the detail page slightly faster than [SharedMotion.COLLAPSE] so the
+     * target grid card is already visible before the returning cover lands on it.
+     */
+    fun sharedPopExit(): ExitTransition =
+        fadeOut(
+            animationSpec = tween(
+                durationMillis = SharedMotion.CONTENT_FADE,
+                easing = NavMotion.decelerate,
             ),
         )
 

@@ -3,6 +3,8 @@ package com.example.nhentai.ui.feature.detail
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.model.GalleryDetail
+import com.example.nhentai.domain.model.Tag
+import com.example.nhentai.domain.search.toSearchQuery
 
 /**
  * State of the gallery detail screen.
@@ -73,9 +75,52 @@ data class DetailUiState(
      * composable.
      */
     val pageFiles: Map<Int, java.io.File> = emptyMap(),
+    /**
+     * The tags picked for a multi-tag search, by id, or empty when not picking.
+     *
+     * Non-empty is what *puts the screen in selection mode*: there is no separate
+     * flag to keep in step, so "a set of tags is chosen" and "picking is on"
+     * cannot disagree -- which matters because the two are rendered by different
+     * composables (the chips, and the button that acts on them).
+     *
+     * Ids rather than [Tag] objects: the set is a selection, and two representations
+     * of the same tag would make removal depend on equality of every field rather
+     * than on identity. The order is the order they were picked, so the query is
+     * built in the order the user built it.
+     */
+    val selectedTagIds: Set<Long> = emptySet(),
 ) {
     val isFavorited: Boolean
         get() = detail?.isFavorited == true
+
+    /** True while tags are being picked for a multi-tag search. */
+    val isSelectingTags: Boolean get() = selectedTagIds.isNotEmpty()
+
+    /**
+     * The tags currently picked, resolved from [detail].
+     *
+     * Resolved here rather than held as objects so a selection cannot outlive the
+     * tags it names: [selectedTagIds] can only ever contain ids that [detail]
+     * still carries, and the query is built from what is on screen.
+     */
+    val selectedTags: List<Tag>
+        get() {
+            if (selectedTagIds.isEmpty()) return emptyList()
+            return detail?.tags.orEmpty().filter { it.id in selectedTagIds }
+        }
+
+    /**
+     * The query a multi-tag search would run, each tag ANDed with the next.
+     *
+     * Joined with spaces, which the server reads as an AND -- the same rule the
+     * feed filter relies on. Sorted by tag kind so the query reads in the same
+     * order the tag list is displayed in, rather than in the order of a tap
+     * sequence nobody is watching.
+     */
+    val selectedTagsQuery: String
+        get() = selectedTags
+            .sortedWith(compareBy({ it.type.displayOrder }, { it.name }))
+            .joinToString(" ") { it.toSearchQuery() }
 
     val displayTitle: String
         get() {
@@ -98,6 +143,15 @@ data class DetailUiState(
 /** One-shot events that must not be replayed on recomposition. */
 sealed interface DetailEffect {
     data class ShowMessage(val message: DetailMessage) : DetailEffect
+
+    /**
+     * Opens a search for [query], from the tags picked on this screen.
+     *
+     * The string is built by [DetailUiState.selectedTagsQuery] rather than here: the
+     * view model has no business knowing the query syntax, and the screen already
+     * holds the same state.
+     */
+    data class OpenSearch(val query: String) : DetailEffect
     /**
      * @param offline true when this screen was opened from the downloads tab, so
      *   the reader reads the saved pages instead of streaming from the CDN.
@@ -129,4 +183,7 @@ sealed interface DetailMessage {
     data class FromError(val error: com.example.nhentai.data.remote.ApiException) : DetailMessage
     data object DownloadUnreachable : DetailMessage
     data object DownloadGeneric : DetailMessage
+
+    /** The title is on the clipboard. */
+    data object TitleCopied : DetailMessage
 }

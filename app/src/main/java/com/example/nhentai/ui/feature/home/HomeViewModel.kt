@@ -96,6 +96,13 @@ class HomeViewModel @Inject constructor(
         pageJob?.cancel()
 
         val state = _uiState.value
+        // A page jump keeps the list on screen and reports `isPageLoading`, which the
+        // pager shows and the grid does not. A first load is the opposite: nothing
+        // usable to keep, so the grid draws blocks instead.
+        //
+        // Both flags now mean *the same thing to the grid* -- `showSkeleton` is true
+        // for either -- because a page jump replaces every card anyway and a grid of
+        // the old ones looked settled while the new page was on its way.
         val isFirstLoad = state.galleries.isEmpty()
 
         _uiState.update {
@@ -157,20 +164,35 @@ class HomeViewModel @Inject constructor(
         filter: FeedFilter,
         page: Int,
     ): Result<Paged<Gallery>> {
-        val query = filter.toSearchQuery()
-
-        // No query terms: this is the ordinary listing, whatever the sort is.
+        // A sort is a reason to go through search even with nothing else set.
         //
-        // Deliberately not `/search` with an empty `query` -- the endpoint requires
-        // the parameter and answers 422 for a blank one, so a sort-only filter
-        // would fail rather than return anything. The listing endpoint has its own
-        // ascending/descending variant, but its sort values are pinned to `date`,
-        // which is the only ordering this endpoint supports.
-        if (query.isBlank()) {
+        // The listing endpoint does not honour `sort` at all: `?sort=popular-today`
+        // comes back id-descending, identical to a request with no `sort`, while
+        // `/search` ranks the same five values by favourites. So "popular today"
+        // picked in the funnel -- which offers that row -- did nothing, and the
+        // feed and a search with the same filter disagreed about the order.
+        //
+        // Sorting here therefore means going to `/search`, which is what a search
+        // *is*: one with nothing typed, matching everything.
+        val query = filter.toSearchQuery()
+        if (filter.sort == GallerySortOrder.DATE) {
+            // Newest first, in the order the listing already returns. The
+            // unfiltered case asks the cheaper endpoint, and with no terms set it
+            // is the same catalogue either way.
             return galleryRepository.getLatestGalleries(page = page, perPage = PAGE_SIZE)
         }
 
-        return galleryRepository.search(query = query, sort = filter.sort, page = page)
+        // Not `/search` with an empty `query`: the endpoint rejects a blank one,
+        // so a sort with nothing else in it would fail rather than return
+        // anything. The query still has to be a real expression -- this one
+        // excludes an impossible language, which the server accepts and which
+        // matches everything. Verified against the live API: `total` comes back at
+        // the server's 500-result cap, ordered by favourites.
+        return galleryRepository.search(
+            query = query.ifBlank { MATCH_ALL_QUERY },
+            sort = filter.sort,
+            page = page,
+        )
     }
 
     fun goToNextPage() = _uiState.value.let { loadPage(it.currentPage + 1) }
@@ -264,6 +286,11 @@ class HomeViewModel @Inject constructor(
      *
      * So an unchanged filter is a no-op, and a changed one resets to page 1 because
      * page 40 of the old result set means nothing in the new one.
+     *
+     * The old galleries are deliberately left in place. Clearing them here was why no
+     * skeleton showed: `loadPage` decides `isFirstLoad` from the list it is handed,
+     * and an already-empty list reads as an ordinary load rather than as a new result
+     * set. Leaving them means the next state has a reason to draw blocks.
      */
     fun applyFilter(filter: FeedFilter) {
         val current = _uiState.value.filter
@@ -317,6 +344,17 @@ class HomeViewModel @Inject constructor(
          * so the only cost is a slightly bigger single response.
          */
         const val PAGE_SIZE = 60
+
+        /**
+         * A search for everything, for a feed whose only filter is the sort.
+         *
+         * `/search` refuses a blank `query` (400, verified against the live API),
+         * so an ordered feed with no other condition needs *some* term. This
+         * excludes a language that cannot exist -- a negated term rather than a
+         * broad one, because no positive term matches every gallery without also
+         * filtering on something.
+         */
+        const val MATCH_ALL_QUERY = "-language:\"zz-no-such-language\""
     }
 }
 

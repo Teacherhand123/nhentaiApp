@@ -113,11 +113,11 @@ data class SearchUiState(
     val filterEditedHere: Boolean = false,
 
     /**
-     * Whether the filter panel's button is offered at all.
+     * Whether a search inherits and applies the home feed's filter.
      *
-     * From Settings, on by default. Only the *button* is governed: a filter set
-     * while the switch was on stays in [filter] and stays applied if the switch is
-     * later turned off, so flipping it does not silently widen an active search.
+     * From Settings, on by default. Controls both whether the funnel button is
+     * shown on this screen and whether [filter] (including its sort) is applied in
+     * `load`; when off, searches fall back to the typed query and [sort] chips.
      */
     val showFilter: Boolean = true,
 ) {

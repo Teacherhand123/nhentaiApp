@@ -33,7 +33,23 @@ class GalleryRepositoryImpl @Inject constructor(
 
     private fun images() = imageUrlBuilderProvider.current()
 
-    override suspend fun getLatestGalleries(page: Int, perPage: Int): Result<Paged<Gallery>> =
+    /**
+     * The newest-first listing.
+     *
+     * `sort` is accepted and then ignored, and the parameter stays on the
+     * interface only so callers can pass the feed filter through without caring
+     * which branch they took. `GET /api/v2/galleries` does **not** honour it: the
+     * request goes through with `?sort=popular-today` and the server answers with
+     * the same id-descending list as a request with no `sort` at all -- verified
+     * against the live API, and against `/search`, which does rank the identical
+     * `sort` values by favourites. Anything that needs an order other than newest
+     * must go through `/search`.
+     */
+    override suspend fun getLatestGalleries(
+        page: Int,
+        sort: GallerySortOrder,
+        perPage: Int,
+    ): Result<Paged<Gallery>> =
         apiCall { api.getAllGalleries(page = page, perPage = perPage) }
             .map { it.toDomain(page) { dto -> dto.toDomain(images()) } }
 

@@ -365,6 +365,14 @@ private fun Banner(
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                // Set explicitly rather than inherited from the `Surface`'s
+                // `contentColor`. It inherits correctly, but this is the one
+                // element whose legibility is the whole message: a banner is read
+                // for half a second and it is a single line, so there is no
+                // context to recover a wrong colour from. Naming the pair here also
+                // keeps it with [BannerTone.onContainer], which is the function
+                // that decides it.
+                color = current.tone.onContainer(),
                 modifier = Modifier.weight(1f),
             )
 

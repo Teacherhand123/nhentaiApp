@@ -40,8 +40,24 @@ object AccentPalette {
     private object Light {
         const val PRIMARY = 0.28f
         const val ON_PRIMARY = 0.98f
-        const val CONTAINER = 0.88f
-        const val ON_CONTAINER = 0.20f
+
+        /**
+         * A *container* is the lighter half of an accent pair: the fill beside the
+         * saturated `primary`, meant to hold [ON_CONTAINER] text.
+         *
+         * This used to be 0.88f, which is where the bug was: 0.88 is not a light
+         * fill, it is the *accent itself* at near-full lightness -- and it was
+         * paired with [ON_CONTAINER] at 0.20, a dark tone of the same hue. A
+         * container banner therefore drew dark text on a light fill and the two
+         * landed about 0.4 luminance apart with the same chroma, so "Title copied"
+         * in an accent-tinted banner looked like text in the background colour.
+         *
+         * Both moved together to keep the pair on Material's tonal ladder: the
+         * container into the 0.9s and the text up into the 0.2s, which is where
+         * `primaryContainer`/`onPrimaryContainer` sit in every stock scheme.
+         */
+        const val CONTAINER = 0.92f
+        const val ON_CONTAINER = 0.15f
         const val SURFACE = 0.985f
         const val ON_SURFACE = 0.12f
     }
@@ -49,8 +65,16 @@ object AccentPalette {
     private object Dark {
         const val PRIMARY = 0.75f
         const val ON_PRIMARY = 0.15f
-        const val CONTAINER = 0.32f
-        const val ON_CONTAINER = 0.92f
+
+        /**
+         * The dark half of the pair: a deep fill for light text.
+         *
+         * 0.32f paired with an `on` at 0.92 was the mirror image of the light
+         * problem -- a fill barely darker than its text -- so this moved down and
+         * its text moved up, same as the light band.
+         */
+        const val CONTAINER = 0.22f
+        const val ON_CONTAINER = 0.95f
         const val SURFACE = 0.09f
         const val ON_SURFACE = 0.93f
     }

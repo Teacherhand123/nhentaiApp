@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -82,16 +83,17 @@ class SearchViewModel @Inject constructor(
         // something being typed, so waiting 400ms would just be a pause before the
         // results the user already asked for.
         //
-        // The stored filter is read *before* that first request, not left to the
-        // subscription above. A `Flow` delivers on a later dispatch, so launching
-        // the load from `init` directly would send the first page without the
-        // inherited terms and then need a second request to correct it -- a visible
-        // flash of unfiltered results, and two requests against a ten-a-minute
-        // budget.
+        // The stored setting and filter are read *before* that first request, not
+        // left to the subscriptions above. A `Flow` delivers on a later dispatch,
+        // so launching the load from `init` directly would send the first page
+        // with default state (ignoring a disabled `showSearchFilter` or missing
+        // the inherited terms) and then disagree with the UI once the flows emit.
         viewModelScope.launch {
+            val settings = readerPreferences.settings.first()
             val inherited = filterPreferences.current()
             _uiState.update {
                 it.copy(
+                    showFilter = settings.showSearchFilter,
                     inheritedFilter = inherited,
                     filter = if (it.filterEditedHere) it.filter else inherited,
                 )

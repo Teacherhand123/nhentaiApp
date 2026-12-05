@@ -363,6 +363,31 @@ private fun HomeContent(
             }
         }
 
+        // The skeleton, on exactly the states where the grid's `showSkeleton` below
+        // would draw it -- and this branch has to come first, or the skeleton never
+        // appears at all.
+        //
+        // A request in flight has no galleries: on a cold start the list is empty,
+        // and a filter change or a page jump clears it too. Both used to match the
+        // "empty" branch below, which drew an empty-state message over a request
+        // that was still running and returned for good without ever reaching the
+        // grid -- so the blocks the grid was ready to draw were unreachable. Worse,
+        // that message is advice: "widen the filter" is a lie while the answer is
+        // still on its way.
+        (uiState.isLoading && uiState.galleries.isEmpty()) || uiState.isPageLoading -> {
+            // Same shape as the grid path: one `LazyVerticalGrid`, cells only.
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = gridContentPadding,
+                horizontalArrangement = Arrangement.spacedBy(GRID_SPACING),
+                verticalArrangement = Arrangement.spacedBy(GRID_SPACING),
+            ) {
+                gallerySkeletonItems()
+            }
+        }
+
         uiState.galleries.isEmpty() -> {
             // A filter that matched nothing is not "nothing came back": the two
             // need different advice, and only one of them is fixed by refreshing.

@@ -36,8 +36,11 @@ private fun offline(method: String): ApiException =
 /** Every call fails with a network error. */
 class FailingGalleryRepository : GalleryRepository {
 
-    override suspend fun getLatestGalleries(page: Int, perPage: Int): Result<Paged<Gallery>> =
-        Result.failure(offline("getLatestGalleries"))
+    override suspend fun getLatestGalleries(
+        page: Int,
+        sort: GallerySortOrder,
+        perPage: Int,
+    ): Result<Paged<Gallery>> = Result.failure(offline("getLatestGalleries"))
 
     override suspend fun getPopularGalleries(): Result<List<Gallery>> =
         Result.failure(offline("getPopularGalleries"))

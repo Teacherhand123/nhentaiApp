@@ -83,6 +83,8 @@
     <string name="detail_cd_favorite">加入收藏</string>
     <string name="detail_cd_unfavorite">取消收藏</string>
     <string name="detail_switch_language">点击切换语言</string>
+    <string name="detail_cd_search_tags">搜索选中的标签</string>
+    <string name="detail_title_copied">已复制标题</string>
     <string name="detail_section_pages">页面</string>
     <!-- %1$d is the preview cap; the gallery's own page count is above -->
     <string name="detail_preview_limit">仅预览前 %1$d 页</string>

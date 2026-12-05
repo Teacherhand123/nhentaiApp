@@ -61,7 +61,9 @@ import com.example.nhentai.ui.navigation.Destination
 import com.example.nhentai.ui.navigation.SettingsSectionKey
 import com.example.nhentai.ui.navigation.TopLevelDestination
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
+import com.example.nhentai.ui.navigation.shared.SharedGalleryReturnOverlay
 import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
+import com.example.nhentai.ui.navigation.DetailTransitions
 import com.example.nhentai.ui.navigation.detailEnter
 import com.example.nhentai.ui.navigation.detailExit
 import com.example.nhentai.ui.navigation.detailPopEnter
@@ -409,7 +411,13 @@ fun NhentaiApp(
                 enterTransition = { detailEnter() },
                 exitTransition = { detailExit() },
                 popEnterTransition = { detailPopEnter() },
-                popExitTransition = { detailPopExit() },
+                popExitTransition = {
+                    if (sharedTransition.returning) {
+                        DetailTransitions.sharedPopExit()
+                    } else {
+                        detailPopExit()
+                    }
+                },
             ) {
                 DetailRoute(
                     onBack = { navController.popBackStack() },
@@ -426,6 +434,14 @@ fun NhentaiApp(
                         // return to this gallery.
                         navController.navigate(
                             Destination.SearchQuery.createRoute(tag.toSearchQuery()),
+                        )
+                    },
+                    // The same destination as a single tag, with several terms:
+                    // the query is built from the picked tags and ANDed, so the
+                    // search screen needs no notion of "a tag set" at all.
+                    onSearchTags = { query ->
+                        navController.navigate(
+                            Destination.SearchQuery.createRoute(query),
                         )
                     },
                 )
@@ -455,6 +471,8 @@ fun NhentaiApp(
             }
             }
         }
+
+        SharedGalleryReturnOverlay(transition = sharedTransition)
 
         // Drawn above the navigation graph so it tints whatever content is
         // scrolled underneath the status bar. Relies on Compose rather than

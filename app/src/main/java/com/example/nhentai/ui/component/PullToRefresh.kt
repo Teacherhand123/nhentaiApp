@@ -2,6 +2,7 @@ package com.example.nhentai.ui.component
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -48,7 +49,24 @@ fun PullToRefresh(
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = { if (enabled) onRefresh() },
-        modifier = modifier.fillMaxSize(),
+        // Clipped, or the indicator is not hidden at all.
+        //
+        // `PullToRefreshBox` parks the indicator by translating it a full
+        // container height *upwards* -- `distanceFraction` is 0 until a drag
+        // starts, so `translationY = -containerHeight` -- and relies on the bounds
+        // of the box to cut it off. A plain `Box` does not clip, so it was drawn
+        // above the container instead, in whatever gap separated the top of the
+        // box from the first item. Every list screen here uses a large
+        // `contentPadding.top` to reserve room for a floating button (Home and
+        // Favourites: the round search/filter row), which turned that gap into a
+        // couple of hundred pixels of empty space with a stray spinner ring
+        // hanging in it.
+        //
+        // This is the behaviour Material's own sample gets for free from content
+        // that starts at the top of the box. Clipping is what makes the parking
+        // position actually hidden, and it changes nothing once a drag begins:
+        // the indicator then moves down into the box and is drawn normally.
+        modifier = modifier.fillMaxSize().clipToBounds(),
         state = state,
         indicator = {
             // The stock indicator, but only while the gesture is usable. Left to

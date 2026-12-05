@@ -40,6 +40,24 @@ class SharedGalleryTransition {
         private set
 
     /**
+     * Bounds of the expanded cover on the detail screen in root coordinates.
+     *
+     * Recorded while the detail screen is settled so a return animation starts
+     * from where the cover actually sits (including any scroll offset) rather
+     * than assuming `(0, 0)`.
+     */
+    var targetBounds by mutableStateOf<Rect?>(null)
+        private set
+
+    /**
+     * Root bounds of the floating [com.example.nhentai.ui.component.PageBar] pill,
+     * so the return overlay stays behind it rather than flashing over it when a
+     * card sits underneath the bar.
+     */
+    var pageBarBounds by mutableStateOf<Rect?>(null)
+        private set
+
+    /**
      * The cover the tapped card was showing, or null when it had none.
      *
      * Carried so the detail screen can draw the cover *while its data is still
@@ -146,11 +164,22 @@ class SharedGalleryTransition {
      * two animations writing to `progress` at once.
      */
     private var expansion: Job? = null
+    private var collapseJob: Job? = null
 
     /** 0f = card geometry, 1f = final cover geometry. */
     val fraction: Float get() = progress.value
 
     val isActive: Boolean get() = galleryId != null
+
+    /** Records the detail cover's current root bounds for the return trip. */
+    fun updateTargetBounds(bounds: Rect) {
+        targetBounds = bounds
+    }
+
+    /** Records the floating page bar's pill bounds in root coordinates. */
+    fun updatePageBarBounds(bounds: Rect) {
+        pageBarBounds = bounds
+    }
 
     /**
      * Records the tapped card's bounds; the animation starts from 0.
@@ -169,8 +198,10 @@ class SharedGalleryTransition {
         title: String? = null,
         japaneseTitle: String? = null,
     ) {
+        collapseJob?.cancel()
         galleryId = id
         originBounds = bounds
+        targetBounds = null
         coverSource = cover
         this.title = title
         this.japaneseTitle = japaneseTitle
@@ -205,6 +236,29 @@ class SharedGalleryTransition {
         }
     }
 
+    /**
+     * Starts shrinking the cover back to [originBounds] on the root overlay.
+     *
+     * Non-blocking so a synchronous back handler can trigger the collapse and
+     * immediately pop the back stack; [clear] runs once the shrink completes,
+     * unless superseded by another [begin].
+     */
+    fun startCollapse(durationMillis: Int = SharedMotion.COLLAPSE) {
+        val collapsingId = galleryId ?: return
+        if (originBounds == null) return
+
+        expansion?.cancel()
+        collapseJob?.cancel()
+        returning = true
+
+        collapseJob = scope.launch {
+            progress.animateTo(0f, tween(durationMillis, easing = FastOutSlowInEasing))
+            if (galleryId == collapsingId && returning) {
+                clear()
+            }
+        }
+    }
+
     /** Call when the detail screen starts popping. */
     suspend fun collapse(durationMillis: Int = SharedMotion.COLLAPSE) {
         returning = true
@@ -228,6 +282,7 @@ class SharedGalleryTransition {
     fun clear() {
         galleryId = null
         originBounds = null
+        targetBounds = null
         returning = false
     }
 }
@@ -235,7 +290,7 @@ class SharedGalleryTransition {
 /** Shared timing so the hero and the surrounding fade stay in sync. */
 object SharedMotion {
     const val EXPAND = 320
-    const val COLLAPSE = 260
+    const val COLLAPSE = 280
 
     /** Page-level fade that accompanies the shared element. */
     const val CONTENT_FADE = 220

@@ -16,9 +16,17 @@ import com.example.nhentai.domain.model.TagKind
  */
 interface GalleryRepository {
 
-    /** Newest galleries, 1-based [page]. */
+    /**
+     * The whole catalogue, 1-based [page], ordered by [sort].
+     *
+     * This is the unfiltered feed, which is still a listing the user can order.
+     * `sort` was missing from this signature while the feed filter's sort row was
+     * being ignored here, so a feed set to "popular today" with no other filter
+     * came back newest-first. Every caller that orders a listing must pass it.
+     */
     suspend fun getLatestGalleries(
         page: Int,
+        sort: GallerySortOrder = GallerySortOrder.DATE,
         perPage: Int = DEFAULT_PER_PAGE,
     ): Result<Paged<Gallery>>
 

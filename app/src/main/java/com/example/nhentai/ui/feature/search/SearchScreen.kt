@@ -146,6 +146,7 @@ fun SearchRoute(
     // result set. The seed has to match the key, or the very first pass is treated
     // as a new query.
     var resetForQuery by rememberSaveable { mutableStateOf(uiState.activeTypedQuery) }
+    var resetForActiveQuery by rememberSaveable { mutableStateOf(uiState.activeQuery) }
     var resetForSort by rememberSaveable { mutableStateOf(uiState.activeSort) }
 
     LaunchedEffect(uiState.activeTypedQuery, uiState.activeSort, uiState.activeQuery) {
@@ -155,10 +156,12 @@ fun SearchRoute(
         // text so a funnel change alone still resets, without the typed-text guard
         // above swallowing it.
         val typedChanged = resetForQuery != uiState.activeTypedQuery
+        val activeChanged = resetForActiveQuery != uiState.activeQuery
         val sortChanged = resetForSort != uiState.activeSort
-        if (!typedChanged && !sortChanged) return@LaunchedEffect
+        if (!typedChanged && !activeChanged && !sortChanged) return@LaunchedEffect
 
         resetForQuery = uiState.activeTypedQuery
+        resetForActiveQuery = uiState.activeQuery
         resetForSort = uiState.activeSort
 
         chrome.holdDuringProgrammaticScroll {

@@ -34,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
+import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
 
 /**
  * Floating page navigator, shared by any screen that pages explicitly.
@@ -96,6 +99,7 @@ fun PageBar(
     bottomMargin: Dp = PageBarDefaults.BottomMargin,
 ) {
     val density = LocalDensity.current
+    val sharedTransition = rememberSharedGalleryTransition()
 
     // A page change in flight is not "can go anywhere": every button is disabled
     // until the new page arrives, which also stops a double tap spending two
@@ -126,6 +130,9 @@ fun PageBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(PageBarDefaults.Height)
+                .onGloballyPositioned { coordinates ->
+                    sharedTransition.updatePageBarBounds(coordinates.boundsInRoot())
+                }
                 .padding(horizontal = PageBarDefaults.ContentPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,

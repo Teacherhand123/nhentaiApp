@@ -142,7 +142,7 @@ interface NhentaiApi {
 
     // region galleries
 
-    /** `GET /api/v2/galleries` — newest first. Anonymous: 15/min, authenticated: 30/min. */
+    /** `GET /api/v2/galleries` — the catalogue. Anonymous: 15/min, authenticated: 30/min. */
     @GET("api/v2/galleries")
     suspend fun getAllGalleries(
         @Query("page") page: Int = 1,

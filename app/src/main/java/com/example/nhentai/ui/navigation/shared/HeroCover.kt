@@ -14,10 +14,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -27,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.example.nhentai.ui.component.PageBarDefaults
 
 /**
  * The cover image on the detail screen, animated from the tapped card's bounds.
@@ -115,9 +125,26 @@ fun HeroCover(
 
         // Once expanded the origin is irrelevant; falling back to finalRect keeps
         // the geometry stable even after the holder is cleared on exit.
-        val origin = transition.originBounds ?: finalRect
-        val current = if (progress.value >= 1f) finalRect else lerpRect(origin, finalRect, progress.value)
-        val corner = lerpDp(collapsedCorner, expandedCorner, progress.value)
+        val matchesActive = transition.galleryId == galleryId && transition.originBounds != null
+        val isReturningHere = transition.returning && transition.galleryId == galleryId
+        val origin = if (matchesActive) transition.originBounds ?: finalRect else finalRect
+        val current = if (!matchesActive || progress.value >= 1f) {
+            finalRect
+        } else {
+            lerpRect(origin, finalRect, progress.value)
+        }
+        val corner = if (!matchesActive) {
+            expandedCorner
+        } else {
+            lerpDp(collapsedCorner, expandedCorner, progress.value)
+        }
+        // Fade the cover in as it emerges from the tapped card so the lift-off
+        // has no abrupt pop on frame 0.
+        val expandAlpha = if (!matchesActive) {
+            1f
+        } else {
+            (progress.value / EXPAND_FADE_END).coerceIn(0f, 1f)
+        }
         val density = LocalDensity.current
 
         // Reserve the final height so nothing below jumps while animating.
@@ -127,7 +154,12 @@ fun HeroCover(
                 .size(
                     width = with(density) { containerWidth.toDp() },
                     height = with(density) { finalHeight.toDp() },
-                ),
+                )
+                .onGloballyPositioned { coordinates ->
+                    if (matchesActive && !transition.returning) {
+                        transition.updateTargetBounds(coordinates.boundsInRoot())
+                    }
+                },
         ) {
             Box(
                 modifier = Modifier
@@ -139,6 +171,7 @@ fun HeroCover(
                         width = with(density) { current.width.toDp() },
                         height = with(density) { current.height.toDp() },
                     )
+                    .graphicsLayer { alpha = if (isReturningHere) 0f else expandAlpha }
                     .clip(RoundedCornerShape(corner))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .semantics { this.contentDescription = contentDescription.orEmpty() },
@@ -216,6 +249,101 @@ fun HeroCover(
         }
     }
 }
+
+/**
+ * Root-level overlay that shrinks the cover back to the tapped card on pop.
+ *
+ * Rendered above the navigation host so [com.example.nhentai.ui.navigation.DetailTransitions.sharedPopExit]
+ * can fade the rest of the detail screen away while the cover stays opaque and
+ * lands seamlessly on top of the grid card underneath.
+ */
+@Composable
+fun SharedGalleryReturnOverlay(
+    transition: SharedGalleryTransition,
+    modifier: Modifier = Modifier,
+) {
+    if (!transition.returning) return
+    val origin = transition.originBounds ?: return
+    val cover = transition.coverSource ?: return
+
+    val fullPath = remember { Path() }
+    val pillPath = remember { Path() }
+    val diffPath = remember { Path() }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val fallbackWidth = constraints.maxWidth.toFloat()
+        val target = transition.targetBounds
+            ?: Rect(offset = Offset.Zero, size = Size(fallbackWidth, fallbackWidth * (4f / 3f)))
+
+        val fraction = transition.progress.value.coerceIn(0f, 1f)
+        val current = lerpRect(origin, target, fraction)
+        val corner = lerpDp(12.dp, 0.dp, fraction)
+        // Fade out gently as the cover settles onto the card so the underlying
+        // card (including its page-count badge) blends back in without a pop.
+        val collapseAlpha = (fraction / COLLAPSE_FADE_START).coerceIn(0f, 1f)
+        val density = LocalDensity.current
+
+        val pageBar = transition.pageBarBounds
+        val cornerRadiusPx = with(density) { (PageBarDefaults.Height / 2).toPx() }
+        // Exclude the floating page bar capsule so cards sitting underneath it
+        // return behind the bar instead of briefly drawing over it and flashing.
+        val clipBar = pageBar?.takeIf { target.bottom <= it.top || fraction < 0.8f }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    if (clipBar != null) {
+                        fullPath.reset()
+                        fullPath.addRect(Rect(0f, 0f, size.width, size.height))
+                        pillPath.reset()
+                        pillPath.addRoundRect(
+                            RoundRect(
+                                rect = clipBar,
+                                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                            ),
+                        )
+                        diffPath.reset()
+                        diffPath.op(fullPath, pillPath, PathOperation.Difference)
+                        clipPath(diffPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        drawContent()
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(
+                        x = with(density) { current.left.toDp() },
+                        y = with(density) { current.top.toDp() },
+                    )
+                    .size(
+                        width = with(density) { current.width.toDp() },
+                        height = with(density) { current.height.toDp() },
+                    )
+                    .graphicsLayer { alpha = collapseAlpha }
+                    .clip(RoundedCornerShape(corner))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(cover)
+                        .size(MAX_THUMBNAIL_PX)
+                        .crossfade(false)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+private const val EXPAND_FADE_END = 0.2f
+private const val COLLAPSE_FADE_START = 0.2f
 
 // region geometry helpers
 

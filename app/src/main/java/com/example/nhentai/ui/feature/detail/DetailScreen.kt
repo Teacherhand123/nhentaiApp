@@ -1,7 +1,20 @@
 package com.example.nhentai.ui.feature.detail
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -45,9 +59,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,19 +111,42 @@ fun DetailRoute(
     onGalleryClick: (galleryId: Long) -> Unit,
     /** Opens a search for the tapped tag's own namespace and value. */
     onTagClick: (Tag) -> Unit,
+    /** Opens a search for several tags at once, ANDed together. */
+    onSearchTags: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val transition = rememberSharedGalleryTransition()
+    val clipboard = LocalClipboardManager.current
+
+    val hasVisibleCover = (uiState.detail != null || uiState.isLoading) &&
+        (transition.targetBounds?.let { it.bottom > 0f } != false)
+    val canReturnShared = hasVisibleCover &&
+        transition.galleryId == viewModel.galleryId &&
+        transition.originBounds != null &&
+        transition.coverSource != null
+
+    BackHandler(enabled = canReturnShared && !transition.returning) {
+        transition.startCollapse()
+        onBack()
+    }
 
     // Do NOT clear the transition before popping. Clearing flips HeroCover's
     // `isShared` to false, which snaps the cover from its in-flight size straight
     // to the final size — a visible jolt right as the screen starts animating
-    // away. The state is cleared once the destination has actually left, below.
-    // Clear only after this destination is gone, so the next tap starts fresh.
-    DisposableEffect(Unit) {
-        onDispose { transition.clear() }
+    // away.
+    //
+    // When returning via the shared overlay, `startCollapse` clears the state
+    // once the shrink finishes; otherwise clear only if this screen still owns
+    // the active hand-off (so a related gallery popping does not wipe the
+    // previous gallery's bounds).
+    DisposableEffect(viewModel.galleryId) {
+        onDispose {
+            if (!transition.returning && transition.galleryId == viewModel.galleryId) {
+                transition.clear()
+            }
+        }
     }
 
     // The app-wide queue rather than one owned by this screen. The detail screen's
@@ -128,14 +169,48 @@ fun DetailRoute(
                             // the map.
                             ?: (effect.message as? DetailMessage.FromError)?.error?.message
                                 .orEmpty(),
-                        // Favouriting or downloading was refused, or the request
-                        // failed. Nothing here is a success.
-                        tone = BannerTone.Error,
+                        // Everything except a copy is a failure: favouriting or
+                        // downloading was refused, or the request did not go
+                        // through. A copy is the one thing that worked, and
+                        // saying so in red would be a lie.
+                        tone = if (effect.message is DetailMessage.TitleCopied) {
+                            BannerTone.Success
+                        } else {
+                            BannerTone.Error
+                        },
                     ),
                 )
                 is DetailEffect.OpenReader ->
                     onReaderClick(effect.galleryId, effect.page, effect.offline)
+
+                is DetailEffect.OpenSearch -> onSearchTags(effect.query)
             }
+        }
+    }
+
+    // Selection mode ends with the back gesture, before anything else gets it.
+    //
+    // Declared after the shared-element handler above, so it is the one registered
+    // last and therefore the one that wins while selection is active -- which is
+    // the behaviour the gesture needs: backing out of picking tags must not also
+    // leave the screen.
+    //
+    // Disabled when nothing is selected, so the ordinary back path (collapse the
+    // cover, pop) is untouched until the user has actually started picking.
+    BackHandler(enabled = uiState.isSelectingTags && uiState.detail != null) {
+        viewModel.clearTagSelection()
+    }
+
+    // Copying the title, including one drawn in a language the other is not.
+    //
+    // Whatever is on screen is what gets copied -- a copy that handed back the
+    // English title while the Japanese one was showing would be a copy of
+    // something the user is not looking at.
+    val copyTitle = {
+        val title = uiState.displayTitle
+        if (title.isNotBlank()) {
+            clipboard.setText(AnnotatedString(title))
+            viewModel.onTitleCopied()
         }
     }
 
@@ -152,126 +227,282 @@ fun DetailRoute(
         onPauseOrDispose { }
     }
 
+    // What the Read button shows, worked out once for the button above.
+    // Precedence: finished beats a page number beats the plain book.
+    val readLabel = when {
+        uiState.isFinished -> ReadLabel.Finished
+        // `resumePage` in a local first: it is read off a delegated state object,
+        // so a null check on the property does not smart-cast it a second time.
+        uiState.resumePage != null -> ReadLabel.Resume(uiState.resumePage!!)
+        else -> ReadLabel.Start
+    }
+
     Scaffold(
         modifier = modifier,
         // No top app bar: back is done with the system gesture, and the title is
         // already shown on the cover below the image, so repeating it here was
         // redundant.
         floatingActionButton = {
-            if (uiState.detail != null) {
-                // Both actions use the same circular FloatingActionButton so the
-                // column reads as one stack. Mixing ExtendedFloatingActionButton
-                // with SmallFloatingActionButton produced two different diameters.
+            // Both actions use the same circular FloatingActionButton so the
+            // column reads as one stack. Mixing ExtendedFloatingActionButton
+            // with SmallFloatingActionButton produced two different diameters.
+            //
+            // `shape = CircleShape` on every one: Material 3's default FAB is a
+            // rounded square (a 16dp squircle), which read as three mismatched
+            // chips stacked in the corner rather than as a set of round
+            // controls. The circle matches the app's other floating controls --
+            // the round search and filter buttons on Home, and the page bar's
+            // capsule.
+            //
+            // # No `if (detail != null)` around this
+            //
+            // There used to be one, and it defeated every animation inside it.
+            // `AnimatedVisibility` runs its entrance when `visible` goes from
+            // false to true -- but a child that is *first composed* already
+            // visible is simply there. Wrapping the column in the same condition
+            // that decides whether its buttons are visible meant the whole stack
+            // arrived in one frame, at the moment the payload landed, and the
+            // pops below never ran.
+            //
+            // Always composed, the column is empty while nothing is visible (an
+            // `AnimatedVisibility` whose content is hidden measures at zero), so
+            // the scaffold's slot reserves nothing until the buttons arrive.
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Order, top to bottom: the multi-tag search, Read, Favourite,
+                // Download.
                 //
-                // `shape = CircleShape` on every one: Material 3's default FAB is a
-                // rounded square (a 16dp squircle), which read as three mismatched
-                // chips stacked in the corner rather than as a set of round
-                // controls. The circle matches the app's other floating controls --
-                // the round search and filter buttons on Home, and the page bar's
-                // capsule.
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                // Read first because it is what the screen is for. The heart and
+                // the download sit in that order for the same reason the stack is
+                // ordered at all -- the more often a control is reached for, the
+                // lower it goes.
+                //
+                // The search button is above every one of them, because it is the
+                // only control here that appears and disappears: growing out of
+                // the top moves nothing the user was already aiming at, where
+                // inserting it in the middle would shift the buttons below it
+                // under the finger.
+                //
+                // # The stagger
+                //
+                // Each entrance waits a little longer than the one above it, so
+                // the stack assembles top-down instead of four circles appearing
+                // as one block. The delays are 60ms apart, which keeps the whole
+                // thing under a third of a second -- a stagger that has to be
+                // waited out is worse than no stagger.
+                AnimatedVisibility(
+                    visible = uiState.isSelectingTags,
+                    enter = popIn(style = FAB_ENTRY_SEARCH),
+                    exit = popOut(),
                 ) {
-                    if (uiState.hasPages) {
-                        FloatingActionButton(
-                            onClick = { viewModel.openReader() },
-                            shape = CircleShape,
-                            containerColor = if (uiState.resumePage != null) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                FloatingActionButtonDefaults.containerColor
-                            },
-                        ) {
-                            // The label answers "where will this take me": a page
-                            // number to continue from, a check once the last page
-                            // was reached, and the book icon for a first read.
-                            when {
-                                uiState.isFinished -> Icon(
-                                    imageVector = Icons.Filled.TaskAlt,
-                                    contentDescription = stringResource(R.string.detail_cd_finished),
-                                )
+                    FloatingActionButton(
+                        onClick = { viewModel.searchSelectedTags() },
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        // Fixed slot, so the circle never resizes around its
+                        // glyph -- see [FAB_CONTENT_SIZE].
+                        Box(Modifier.size(FAB_CONTENT_SIZE), Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = stringResource(R.string.detail_cd_search_tags),
+                            )
+                        }
+                    }
+                }
 
-                                uiState.resumePage != null -> Text(
-                                    text = uiState.resumePage.toString(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                AnimatedVisibility(
+                    visible = uiState.hasPages,
+                    enter = popIn(style = FAB_ENTRY_READ),
+                    exit = popOut(),
+                ) {
+                    FloatingActionButton(
+                        onClick = { viewModel.openReader() },
+                        shape = CircleShape,
+                        containerColor = if (uiState.resumePage != null) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            FloatingActionButtonDefaults.containerColor
+                        },
+                    ) {
+                        // The label answers "where will this take me": a page
+                        // number to continue from, a check once the last page was
+                        // reached, and the book icon for a first read.
+                        //
+                        // An `AnimatedContent` rather than a bare `when`, so the
+                        // label pops when it changes -- reading a page and coming
+                        // back swaps the book for a number, and finishing swaps
+                        // that number for a check. Each of those is the button
+                        // telling the user something happened, and a silent
+                        // replacement is easy to miss on a control they are not
+                        // looking at.
+                        //
+                        // The state picks *which* content to draw, never how big
+                        // it is -- see [popBetween] and [FAB_CONTENT_SIZE].
+                        Box(Modifier.size(FAB_CONTENT_SIZE), Alignment.Center) {
+                            AnimatedContent(
+                                targetState = readLabel,
+                                transitionSpec = { popBetween() },
+                                label = "readState",
+                            ) { label ->
+                                when (label) {
+                                    ReadLabel.Finished -> Icon(
+                                        imageVector = Icons.Filled.TaskAlt,
+                                        contentDescription = stringResource(
+                                            R.string.detail_cd_finished,
+                                        ),
+                                    )
 
-                                else -> Icon(
-                                    imageVector = Icons.Outlined.MenuBook,
-                                    contentDescription = stringResource(R.string.detail_cd_read),
-                                )
+                                    is ReadLabel.Resume -> Text(
+                                        text = label.page.toString(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+
+                                    ReadLabel.Start -> Icon(
+                                        imageVector = Icons.Outlined.MenuBook,
+                                        contentDescription = stringResource(
+                                            R.string.detail_cd_read,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
+                }
 
-                    // Saving for offline reading sits between Read and the heart:
-                    // it is a less frequent action than opening the gallery, and a
-                    // more deliberate one than toggling a favourite.
-                    if (uiState.hasPages) {
-                        FloatingActionButton(
-                            onClick = viewModel::download,
-                            shape = CircleShape,
-                            // Once every page is on disk there is nothing left to
-                            // do, and a button that keeps looking actionable would
-                            // just invite repeat taps.
-                            containerColor = if (uiState.isDownloaded) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                FloatingActionButtonDefaults.containerColor
-                            },
-                        ) {
-                            when {
-                                uiState.isDownloadStarting -> CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.dp,
-                                    color = LocalContentColor.current,
+                // The heart sits directly under Read: favouriting is the action
+                // this screen is used for second-most.
+                AnimatedVisibility(
+                    visible = uiState.detail != null,
+                    enter = popIn(style = FAB_ENTRY_FAVORITE),
+                    exit = popOut(),
+                ) {
+                    FloatingActionButton(
+                        onClick = viewModel::toggleFavorite,
+                        shape = CircleShape,
+                    ) {
+                        // The heart swaps filled/outlined with the favourite state,
+                        // and the swap is a pop for the same reason the search
+                        // button's arrival is: it is the only feedback that the tap
+                        // did anything, and a cross-fade of two nearly identical
+                        // glyphs is easy to miss.
+                        //
+                        // The spinner covers the icon instead of replacing it, so a
+                        // toggle in flight does not make the button empty and then
+                        // refill it. Both draw in the same fixed slot; see
+                        // [FAB_CONTENT_SIZE].
+                        Box(Modifier.size(FAB_CONTENT_SIZE), Alignment.Center) {
+                            AnimatedContent(
+                                targetState = uiState.isFavorited,
+                                transitionSpec = { popBetween() },
+                                label = "favoriteState",
+                            ) { favorited ->
+                                Icon(
+                                    imageVector = if (favorited) {
+                                        Icons.Filled.Favorite
+                                    } else {
+                                        Icons.Outlined.FavoriteBorder
+                                    },
+                                    contentDescription = if (favorited) {
+                                        stringResource(R.string.detail_cd_unfavorite)
+                                    } else {
+                                        stringResource(R.string.detail_cd_favorite)
+                                    },
                                 )
+                            }
 
-                                else -> Icon(
-                                    imageVector = if (uiState.isDownloaded) {
+                            if (uiState.isFavoriteUpdating) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(
+                                            MaterialTheme.colorScheme.surface
+                                                .copy(alpha = 0.7f),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.dp,
+                                        color = LocalContentColor.current,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Saving for offline reading goes last: of the three it is the
+                // one reached for least, so it sits furthest from the thumb's
+                // resting place.
+                AnimatedVisibility(
+                    visible = uiState.hasPages,
+                    enter = popIn(style = FAB_ENTRY_DOWNLOAD),
+                    exit = popOut(),
+                ) {
+                    FloatingActionButton(
+                        onClick = viewModel::download,
+                        shape = CircleShape,
+                        // Once every page is on disk there is nothing left to
+                        // do, and a button that keeps looking actionable would
+                        // just invite repeat taps.
+                        containerColor = if (uiState.isDownloaded) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            FloatingActionButtonDefaults.containerColor
+                        },
+                    ) {
+                        // Fixed slot; the icon and the spinner both draw in it.
+                        // The icon swaps when the gallery becomes fully saved, so
+                        // it pops the same way the favourite's does.
+                        Box(Modifier.size(FAB_CONTENT_SIZE), Alignment.Center) {
+                            AnimatedContent(
+                                targetState = uiState.isDownloaded,
+                                transitionSpec = { popBetween() },
+                                label = "downloadState",
+                            ) { downloaded ->
+                                Icon(
+                                    imageVector = if (downloaded) {
                                         Icons.Filled.DownloadDone
                                     } else {
                                         Icons.Outlined.Download
                                     },
-                                    contentDescription = if (uiState.isDownloaded) {
+                                    contentDescription = if (downloaded) {
                                         stringResource(R.string.detail_cd_downloaded)
                                     } else {
                                         stringResource(R.string.detail_cd_download)
                                     },
                                 )
                             }
-                        }
-                    }
 
-                    FloatingActionButton(
-                        onClick = viewModel::toggleFavorite,
-                        shape = CircleShape,
-                    ) {
-                        if (uiState.isFavoriteUpdating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp,
-                                color = LocalContentColor.current,
-                            )
-                        } else {
-                            // No custom tint: both buttons then inherit the same
-                            // FloatingActionButton content colour, so the stack
-                            // looks like one control group. Filled vs outlined is
-                            // the only thing that signals the favourite state.
-                            Icon(
-                                imageVector = if (uiState.isFavorited) {
-                                    Icons.Filled.Favorite
-                                } else {
-                                    Icons.Outlined.FavoriteBorder
-                                },
-                                contentDescription = if (uiState.isFavorited) {
-                                    stringResource(R.string.detail_cd_unfavorite)
-                                } else {
-                                    stringResource(R.string.detail_cd_favorite)
-                                },
-                            )
+                            // Drawn over the icon rather than instead of it: the
+                            // swap above is a state change, this is a request in
+                            // flight, and replacing one with the other would make
+                            // the icon disappear and come back around every
+                            // download tap.
+                            if (uiState.isDownloadStarting) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(
+                                            MaterialTheme.colorScheme.surface
+                                                .copy(alpha = 0.7f),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.dp,
+                                        color = LocalContentColor.current,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -305,6 +536,8 @@ fun DetailRoute(
                     onTagClick = onTagClick,
                     onGalleryClick = onGalleryClick,
                     onPageClick = onReaderClick,
+                    onTagLongClick = viewModel::toggleTagSelection,
+                    onCopyTitle = copyTitle,
                     // The cover deliberately starts at the very top of the screen,
                     // under the (translucent) status bar. Only the floating actions
                     // need the inset, and they are positioned by the scaffold.
@@ -461,6 +694,7 @@ private fun DetailSkeleton(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
+                        .graphicsLayer { alpha = if (transition.returning && transition.galleryId == galleryId) 0f else 1f }
                         .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f))
                         .padding(16.dp),
                 ) {
@@ -583,6 +817,10 @@ private fun DetailContent(
     onGalleryClick: (Long) -> Unit,
     /** Opens the reader at a specific page, from the preview strip. */
     onPageClick: (galleryId: Long, page: Int, offline: Boolean) -> Unit,
+    /** Adds or removes a tag from the multi-tag selection. */
+    onTagLongClick: (Tag) -> Unit,
+    /** Puts the title on the clipboard. */
+    onCopyTitle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val detail = state.detail ?: return
@@ -598,6 +836,7 @@ private fun DetailContent(
             displayTitle = state.displayTitle,
             canToggleJapanese = state.canToggleJapaneseTitle,
             onToggleJapaneseTitle = onToggleJapaneseTitle,
+            onCopyTitle = onCopyTitle,
             transition = transition,
             coverFile = state.coverFile,
         )
@@ -605,7 +844,12 @@ private fun DetailContent(
         MetadataRow(detail = detail)
 
         if (detail.tags.isNotEmpty()) {
-            TagSection(tags = detail.tags, onTagClick = onTagClick)
+            TagSection(
+                tags = detail.tags,
+                selectedTagIds = state.selectedTagIds,
+                onTagClick = onTagClick,
+                onTagLongClick = onTagLongClick,
+            )
         }
 
         if (detail.pages.isNotEmpty()) {
@@ -632,6 +876,8 @@ private fun CoverSection(
     displayTitle: String,
     canToggleJapanese: Boolean,
     onToggleJapaneseTitle: () -> Unit,
+    /** Puts [displayTitle] on the clipboard, from a long press on it. */
+    onCopyTitle: () -> Unit,
     transition: SharedGalleryTransition,
     /** The first page on disk, preferred over the CDN cover when present. */
     coverFile: java.io.File?,
@@ -688,6 +934,7 @@ private fun CoverSection(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
+                .graphicsLayer { alpha = if (transition.returning && transition.galleryId == detail.id) 0f else 1f }
                 .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f))
                 .padding(16.dp),
         ) {
@@ -701,6 +948,15 @@ private fun CoverSection(
                 color = OnScrimPrimary,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
+                // A long press rather than a selection handle: the title is a
+                // single line of text the user wants in another app, not a body
+                // they are editing. Making it selectable would put handles and a
+                // floating toolbar over the artwork every time the scrim was
+                // touched, for a copy that is the only thing anyone does with it.
+                modifier = Modifier.combinedClickable(
+                    onClick = {},
+                    onLongClick = onCopyTitle,
+                ),
             )
 
             if (canToggleJapanese) {
@@ -1011,7 +1267,9 @@ private fun MetadataItem(label: String, value: String) {
 @Composable
 private fun TagSection(
     tags: List<Tag>,
+    selectedTagIds: Set<Long>,
     onTagClick: (Tag) -> Unit,
+    onTagLongClick: (Tag) -> Unit,
 ) {
     val grouped = tags
         .groupBy { it.type }
@@ -1023,7 +1281,9 @@ private fun TagSection(
             TagGroup(
                 label = kind.displayLabel(),
                 tags = groupTags.sortedBy { it.name },
+                selectedTagIds = selectedTagIds,
                 onTagClick = onTagClick,
+                onTagLongClick = onTagLongClick,
             )
         }
     }
@@ -1034,7 +1294,9 @@ private fun TagSection(
 private fun TagGroup(
     label: String,
     tags: List<Tag>,
+    selectedTagIds: Set<Long>,
     onTagClick: (Tag) -> Unit,
+    onTagLongClick: (Tag) -> Unit,
 ) {
     Column(modifier = Modifier.padding(bottom = 10.dp)) {
         Text(
@@ -1051,7 +1313,15 @@ private fun TagGroup(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             tags.forEach { tag ->
-                TagChip(tag = tag, onClick = { onTagClick(tag) })
+                TagChip(
+                    tag = tag,
+                    onClick = { onTagClick(tag) },
+                    selected = tag.id in selectedTagIds,
+                    // Every chip offers the long press, not only the ones already
+                    // selected: the gesture is how selection *starts*, so gating
+                    // it on the selection would make it unreachable.
+                    onLongClick = { onTagLongClick(tag) },
+                )
             }
         }
     }
@@ -1110,11 +1380,158 @@ private fun RelatedCard(
     }
 }
 
+/**
+ * What the Read button is showing.
+ *
+ * A value rather than three independent booleans read inside the composable, for
+ * the same reason [DetailUiState.resumePage] and [DetailUiState.isFinished] are
+ * two fields with an order between them: exactly one of these is true at a time,
+ * and "finished" beats "has a page" because the last page *is* a page the user
+ * reached. Naming the case makes that precedence explicit and gives the
+ * `AnimatedContent` above a single thing to diff, so the cross-state pop fires
+ * only when the label genuinely changes.
+ */
+private sealed interface ReadLabel {
+    /** Never opened: the book icon. */
+    data object Start : ReadLabel
+
+    /** A remembered page number. */
+    data class Resume(val page: Int) : ReadLabel
+
+    /** The last page was reached: the check. */
+    data object Finished : ReadLabel
+}
+
 /** Text colour for content drawn over the cover's dark scrim. */
 private val OnScrimPrimary = Color(0xFFFFFFFF)
 
 /** Secondary text over the same scrim. */
 private val OnScrimSecondary = Color(0xCCFFFFFF)
+
+/**
+ * Entrance shared by every floating button glyph: grows out of its own centre.
+ *
+ * `TransformOrigin.Center` is the default, but it is the whole point here and is
+ * written out rather than left implicit -- the search button first shipped with a
+ * bottom-right origin, which read as the pill unfolding from the stack instead of
+ * the control appearing, and dragged everything drawn in it off-centre while it
+ * grew.
+ *
+ * A pop rather than a cross-fade: these are round controls carrying a single
+ * glyph, and growing around the glyph is what makes it read as the button itself
+ * arriving.
+ */
+private fun popIn(style: PopStyle = PopStyle.None): EnterTransition =
+    scaleIn(
+        animationSpec = tween(
+            durationMillis = POP_MILLIS,
+            delayMillis = style.delayMillis,
+        ),
+        initialScale = POP_START_SCALE,
+        transformOrigin = TransformOrigin.Center,
+    ) + fadeIn(
+        animationSpec = tween(
+            durationMillis = POP_MILLIS,
+            delayMillis = style.delayMillis,
+        ),
+    )
+
+/**
+ * How late a button's entrance starts, in milliseconds.
+ *
+ * A value class rather than a bare `Long` so the call site reads as "this button
+ * waits", and so the constants below can be the only places a number appears.
+ */
+@JvmInline
+private value class PopStyle(val delayMillis: Int) {
+    companion object {
+        val None = PopStyle(0)
+    }
+}
+
+/**
+ * The floating stack's entrance delays, top to bottom.
+ *
+ * 60ms apart: the whole sequence is over in about 360ms, which reads as the stack
+ * assembling rather than as four circles blinking in at once. Anything longer and
+ * the last button is late enough that a fast tap can beat it there.
+ *
+ * The search button has no delay of its own -- it is the one control that appears
+ * mid-session, on a long press, and making *that* wait would feel like lag. Its
+ * zero is therefore the *same* value the favourite gets on arrival, which is
+ * intended: they are never on screen together at the moment of entering.
+ */
+private val FAB_ENTRY_SEARCH = PopStyle.None
+private val FAB_ENTRY_READ = PopStyle(60)
+private val FAB_ENTRY_FAVORITE = PopStyle(120)
+private val FAB_ENTRY_DOWNLOAD = PopStyle(180)
+
+/** The reverse of [popIn], from the same centre. */
+private fun popOut(): ExitTransition =
+    scaleOut(
+        animationSpec = tween(durationMillis = POP_MILLIS),
+        targetScale = POP_START_SCALE,
+        transformOrigin = TransformOrigin.Center,
+    )
+
+/**
+ * The transition used by the floating buttons' own contents.
+ *
+ * [popIn] and [popOut] on their own are not enough here, and the difference is the
+ * whole reason this exists.
+ *
+ * `AnimatedContent` defaults its `SizeTransform` to non-null, so it **animates its
+ * measured size** towards whatever the incoming content needs. Inside a
+ * `FloatingActionButton` that is a bug with two symptoms, both of which were
+ * reported against this screen:
+ *
+ *  - The button resized itself around a glyph. A `FloatingActionButton`'s box is
+ *    laid out from that measured size, so mid-swap it was neither 56dp nor its
+ *    final size; the arrangement shifted and -- because the FAB is gap-positioned
+ *    from the edge of the scaffold -- the whole stack jumped sideways for the
+ *    length of the transition. Nothing was off-centre at rest and everything was
+ *    off-centre at the moment of the tap, which is exactly what was seen.
+ *  - The buttons looked like they had no animation at all. Two 24dp glyphs differ
+ *    by a few pixels of measured width, so the scale and the fade ran at almost
+ *    the same size: a scale from 0.4 to 1 *between two nearly equal boxes* is
+ *    hard to see, and the fade covers what is left. Fixing the box is what makes
+ *    the pop visible, not adding more of it.
+ *
+ * `SizeTransform(clip = false)` drops the size animation and lets both children
+ * draw at their own size for the overlap. The slot is fixed separately -- see
+ * [FAB_CONTENT_SIZE] -- so the *box* never changes either, which is what a
+ * circular button requires: its content is centred, and centring is only stable
+ * when the size it centres in is a constant.
+ */
+private fun popBetween(): ContentTransform {
+    val pop = popIn() togetherWith popOut()
+    // The size animation is the one that has to go -- see the note above.
+    return ContentTransform(
+        targetContentEnter = pop.targetContentEnter,
+        initialContentExit = pop.initialContentExit,
+        sizeTransform = SizeTransform(clip = false),
+    )
+}
+
+/**
+ * The fixed size of every floating button's content.
+ *
+ * A `FloatingActionButton` sizes its box to its content when the content is not
+ * given one, and its content here is a glyph that changes shape and width: a
+ * 24dp icon, a two-digit page number at `titleMedium`, a check mark, a spinner.
+ * Left to themselves those measure differently, so the button grew and shrank
+ * around them.
+ *
+ * 56dp is the FAB's own standard container diameter, so the slot is exactly the
+ * circle it sits in and every one of these renders centred in it.
+ */
+private val FAB_CONTENT_SIZE = 56.dp
+
+/** How long a glyph takes to pop in or out. */
+private const val POP_MILLIS = 180
+
+/** Where a pop starts and ends: small enough to read as "growing", not as a dot. */
+private const val POP_START_SCALE = 0.4f
 
 private fun formatCount(count: Int): String = when {
     count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000f)

@@ -29,8 +29,9 @@ import com.example.nhentai.domain.model.FeedFilter
  *
  * # Not applied to sort
  *
- * Sort is a separate request parameter, not a query term, and the search screen
- * already has its own row of sort chips. See `FeedFilterSheet`'s `showSort`.
+ * Sort is a separate request parameter, not a query term, so the caller passes
+ * it alongside the composed query (from `FeedFilter.sort` when the funnel is
+ * enabled, or from the search screen's sort chips when it is off).
  */
 object QueryComposer {
 
