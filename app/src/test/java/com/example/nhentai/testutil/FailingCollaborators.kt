@@ -76,6 +76,12 @@ class FailingGalleryRepository : GalleryRepository {
         perPage: Int,
     ): Result<Paged<Tag>> = Result.failure(offline("getTagsByType"))
 
+    override suspend fun suggestTags(
+        query: String,
+        type: TagKind?,
+        limit: Int,
+    ): Result<List<Tag>> = Result.failure(offline("suggestTags"))
+
     override suspend fun getFavorites(query: String?, page: Int): Result<Paged<Gallery>> =
         Result.failure(offline("getFavorites"))
 

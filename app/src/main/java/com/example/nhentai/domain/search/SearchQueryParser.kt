@@ -26,7 +26,17 @@ package com.example.nhentai.domain.search
  */
 object SearchQueryParser {
 
-    /** Namespaces the server accepts as filters. */
+    /**
+     * Namespaces the server accepts as filters.
+     *
+     * `title` and `jtitle` are here as well, and they are not tag namespaces: the
+     * server accepts them as free-text searches against the two titles (verified
+     * against the live API -- `title:"chitose"` returns 137 galleries and
+     * `jtitle:"ちとせ"` returns 47). They belong in this set because its only job is
+     * to decide whether `name:value` is a filter worth highlighting as one; without
+     * them the two forms the app's own suggestion panel offers would be drawn as
+     * ordinary keywords.
+     */
     private val KNOWN_NAMESPACES = setOf(
         "artist",
         "character",
@@ -35,6 +45,8 @@ object SearchQueryParser {
         "language",
         "category",
         "tag",
+        "title",
+        "jtitle",
     )
 
     /** Numeric fields that take a comparison operator. */

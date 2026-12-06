@@ -109,6 +109,8 @@
     <!-- Search -->
     <string name="search_syntax_title">Search syntax</string>
     <string name="search_syntax_desc">Tap an example to add it to the query.</string>
+    <string name="search_suggest_title">Suggestions</string>
+    <string name="search_suggest_desc">Tap a tag to add it to the query.</string>
     <string name="search_fix_term">Fix the highlighted term to search.</string>
     <string name="search_failed_title">Search failed</string>
     <string name="search_no_results_title">No results</string>
@@ -116,6 +118,8 @@
     <string name="search_placeholder">Search — try artist:name or pages:>10</string>
     <string name="search_cd_clear">Clear search</string>
     <string name="search_cd_expand">Open search field</string>
+    <!-- Announced for a query capsule; %1$s is the term itself. -->
+    <string name="search_cd_remove_term">Remove %1$s</string>
     <string name="search_dialog_title">Search</string>
     <string name="search_dialog_confirm">Search</string>
     <string name="search_err_unclosed_quote">Missing closing quote</string>
@@ -123,6 +127,11 @@
     <string name="search_err_missing_value">Missing value after the colon</string>
     <string name="search_err_not_a_number">Expected a number</string>
     <string name="search_err_bad_date_unit">Date unit must be d, w, m or y</string>
+
+    <!-- Query suggestions -->
+    <string name="search_cd_use_suggestion">Use this tag</string>
+    <string name="search_special_title">Search title text</string>
+    <string name="search_special_jtitle">Search Japanese title</string>
 
     <!-- Downloads -->
     <string name="downloads_empty_title">No downloads yet</string>

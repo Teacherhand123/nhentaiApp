@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -17,10 +18,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -43,6 +47,7 @@ import androidx.compose.ui.unit.dp
  *   as one system rather than as two controls that happen to animate at the same
  *   time.
  * @param topOffset Air between the top of the content and the button.
+ * @param icon A vector glyph, tinted by the button's own colour role.
  */
 @Composable
 fun RoundActionButton(
@@ -55,6 +60,53 @@ fun RoundActionButton(
     onHeightChanged: (Dp) -> Unit = {},
     /** Draws a small accent dot when the control has something to report. */
     showBadge: Boolean = false,
+) = RoundActionButton(
+    contentDescription = contentDescription,
+    onClick = onClick,
+    modifier = modifier,
+    visibility = visibility,
+    topOffset = topOffset,
+    onHeightChanged = onHeightChanged,
+    showBadge = showBadge,
+) {
+    Icon(
+        imageVector = icon,
+        // On the Icon rather than in a `semantics` block on the clickable:
+        // `clickable` merges its descendants' semantics, and a description set on
+        // the same node that carries the click action is what the service reads.
+        // Setting it as a separate layer produced an undescribed button (`NAF`),
+        // which reads as "button" and nothing else.
+        contentDescription = contentDescription,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(RoundActionDefaults.IconSize),
+    )
+}
+
+/**
+ * The same button, with a glyph that is drawn rather than tinted.
+ *
+ * The overload exists because a cut-out cannot be expressed as an [ImageVector]
+ * tint: erasing the lens out of a filled heart needs its own layer, which a vector
+ * asset does not have. Everything else about the button -- the size, the surface,
+ * the slide with the bottom bar, the height it reports upward -- is shared, so this
+ * is the one body and the overload above is a convenience around it.
+ *
+ * [icon] is given the button's own foreground role, so a drawn glyph and an
+ * imported one look like the same control at the same moment. A caller that wants a
+ * different colour can ignore the argument.
+ *
+ * @param icon Content of the button; receives the colour it should draw itself in.
+ */
+@Composable
+fun RoundActionButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    visibility: Float = 1f,
+    topOffset: Dp = 0.dp,
+    onHeightChanged: (Dp) -> Unit = {},
+    showBadge: Boolean = false,
+    icon: @Composable (tint: Color) -> Unit,
 ) {
     val density = LocalDensity.current
 
@@ -97,21 +149,16 @@ fun RoundActionButton(
                             radius = RoundActionDefaults.ButtonSize / 2,
                         ),
                         onClick = onClick,
-                    ),
+                    )
+                    // The description has to be set here rather than by the glyph:
+                    // `clickable` merges its descendants' semantics, so a value put
+                    // on this node is what the service reads for the button. A drawn
+                    // glyph cannot carry it without repeating an argument the caller
+                    // already supplied.
+                    .semantics { this.contentDescription = contentDescription },
                 contentAlignment = Alignment.Center,
             ) {
-                androidx.compose.material3.Icon(
-                    imageVector = icon,
-                    // On the Icon rather than in a `semantics` block on the
-                    // clickable: `clickable` merges its descendants' semantics,
-                    // and a description set on the same node that carries the
-                    // click action is what the service reads. Setting it as a
-                    // separate layer produced an undescribed button (`NAF`),
-                    // which reads as "button" and nothing else.
-                    contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(RoundActionDefaults.IconSize),
-                )
+                icon(MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 

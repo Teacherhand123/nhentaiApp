@@ -108,6 +108,8 @@
     <!-- Search -->
     <string name="search_syntax_title">搜索语法</string>
     <string name="search_syntax_desc">点击示例即可加入查询。</string>
+    <string name="search_suggest_title">搜索推荐</string>
+    <string name="search_suggest_desc">点击标签即可加入查询。</string>
     <string name="search_fix_term">请修正高亮的词条后再搜索。</string>
     <string name="search_failed_title">搜索失败</string>
     <string name="search_no_results_title">没有结果</string>
@@ -115,6 +117,7 @@
     <string name="search_placeholder">搜索 — 试试 artist:name 或 pages:&gt;10</string>
     <string name="search_cd_clear">清除搜索</string>
     <string name="search_cd_expand">展开搜索框</string>
+    <string name="search_cd_remove_term">删除「%1$s」</string>
     <string name="search_dialog_title">搜索</string>
     <string name="search_dialog_confirm">搜索</string>
     <string name="search_err_unclosed_quote">缺少闭合引号</string>
@@ -122,6 +125,11 @@
     <string name="search_err_missing_value">冒号后缺少取值</string>
     <string name="search_err_not_a_number">应填写数字</string>
     <string name="search_err_bad_date_unit">时间单位只能是 d、w、m 或 y</string>
+
+    <!-- Query suggestions -->
+    <string name="search_cd_use_suggestion">使用该标签</string>
+    <string name="search_special_title">搜索标题</string>
+    <string name="search_special_jtitle">搜索日文标题</string>
 
     <!-- Downloads -->
     <string name="downloads_empty_title">还没有下载</string>

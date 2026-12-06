@@ -1,7 +1,10 @@
 package com.example.nhentai.data.remote
 
+import com.example.nhentai.data.remote.dto.AutocompleteRequestDto
 import com.example.nhentai.data.remote.interceptor.AuthInterceptor
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -190,6 +193,42 @@ class NhentaiApiMockTest {
         assertEquals(403, error.code)
         assertEquals("Feature is currently disabled", error.message)
         assertTrue(!error.isRetryable)
+    }
+
+    @Test
+    fun `searchTags posts the prefix, the type and the limit as JSON`() = runTest {
+        server.enqueue(jsonResponse(TAG_LIST_BODY))
+
+        val tags = api.searchTags(
+            AutocompleteRequestDto(query = "foo", type = "artist", limit = 6),
+        )
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v2/tags/search", request.path)
+        assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
+
+        // The body is what decides which kind is offered, so it is asserted field by
+        // field rather than by substring.
+        val body = json.parseToJsonElement(request.body.readUtf8()) as JsonObject
+        assertEquals("foo", body["query"]!!.jsonPrimitive.content)
+        assertEquals("artist", body["type"]!!.jsonPrimitive.content)
+        assertEquals("6", body["limit"]!!.jsonPrimitive.content)
+
+        assertEquals(2, tags.size)
+        assertEquals("english", tags.first().name)
+    }
+
+    @Test
+    fun `searchTags omits a null type rather than sending one`() = runTest {
+        server.enqueue(jsonResponse("[]"))
+
+        api.searchTags(AutocompleteRequestDto(query = "foo"))
+
+        // `explicitNulls = false` on the shared Json instance is what makes this hold;
+        // an explicit `"type": null` is accepted by the server but says something the
+        // caller did not mean.
+        assertTrue(!server.takeRequest().body.readUtf8().contains("type"))
     }
 
     @Test

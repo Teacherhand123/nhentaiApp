@@ -58,6 +58,7 @@ import com.example.nhentai.ui.common.formatBytes
 import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
+import com.example.nhentai.ui.component.GalleryGridDefaults
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
@@ -261,21 +262,21 @@ private fun DownloadsContent(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
+                        start = GalleryGridDefaults.Spacing,
+                        end = GalleryGridDefaults.Spacing,
                         // No pill on this screen, so the status-bar inset is the
                         // only thing kept at the top.
                         top = statusBarInset,
                         // Reserve the bar's measured footprint so the last row is
                         // not hidden behind it.
-                        bottom = pagerHeight + 12.dp,
+                        bottom = pagerHeight + GalleryGridDefaults.Spacing,
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GalleryGridDefaults.Spacing),
+                    verticalArrangement = Arrangement.spacedBy(GalleryGridDefaults.Spacing),
                 ) {
                     items(uiState.entries, key = { it.galleryId }) { entry ->
                         DownloadCard(

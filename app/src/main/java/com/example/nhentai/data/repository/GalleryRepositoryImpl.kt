@@ -4,6 +4,7 @@ import com.example.nhentai.data.mapper.toDomain
 import com.example.nhentai.data.remote.DownloadFormat
 import com.example.nhentai.data.remote.NhentaiApi
 import com.example.nhentai.data.remote.apiCall
+import com.example.nhentai.data.remote.dto.AutocompleteRequestDto
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.model.GalleryDetail
 import com.example.nhentai.domain.model.Paged
@@ -158,6 +159,22 @@ class GalleryRepositoryImpl @Inject constructor(
     ): Result<Paged<Tag>> = apiCall {
         api.getTagsByType(tagType = kind.apiValue, page = page, perPage = perPage)
     }.map { it.toDomain(page) { dto -> dto.toDomain() } }
+
+    override suspend fun suggestTags(
+        query: String,
+        type: TagKind?,
+        limit: Int,
+    ): Result<List<Tag>> = apiCall {
+        api.searchTags(
+            AutocompleteRequestDto(
+                query = query,
+                // `UNKNOWN` has no namespace the server knows, so sending it would
+                // filter everything out rather than fall back to "any kind".
+                type = type?.takeIf { it != TagKind.UNKNOWN }?.apiValue,
+                limit = limit,
+            ),
+        )
+    }.map { list -> list.map { it.toDomain() } }
 
     // endregion
 

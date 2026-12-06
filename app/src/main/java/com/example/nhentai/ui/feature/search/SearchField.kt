@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -74,6 +75,15 @@ fun SearchField(
      * never learns it has the caret.
      */
     fieldModifier: Modifier = Modifier,
+    /**
+     * Reports the caret moving, for the suggestion panel.
+     *
+     * A callback rather than a key on the caller's side: the caret is only known
+     * here, and it moves on every tap as well as every edit -- a panel that only
+     * updated on edits would keep pointing at the previous word after the user
+     * moved the caret back into it.
+     */
+    onCaretChanged: ((Int) -> Unit)? = null,
 ) {
     val colours = searchTokenColours()
 
@@ -92,7 +102,10 @@ fun SearchField(
 
             BasicTextField(
                 value = value,
-                onValueChange = onValueChange,
+                onValueChange = { newValue ->
+                    onValueChange(newValue)
+                    onCaretChanged?.invoke(newValue.selection.end)
+                },
                 modifier = Modifier
                     .weight(1f)
                     // Vertical padding only, and modest: it sets the pill's height,
@@ -106,6 +119,16 @@ fun SearchField(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
+                // The caret, in the accent.
+                //
+                // `BasicTextField` defaults this to `SolidColor(Color.Black)` -- a
+                // fixed black, not a theme role -- so the caret stayed black under
+                // every accent and, in the dark theme, sat on a near-black surface
+                // at roughly the contrast of a smudge. The selection handles already
+                // follow `LocalTextSelectionColors`, which is derived from the
+                // accent, so the caret was also the one part of the field that
+                // disagreed with the rest of itself.
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(
                     imeAction = ImeAction.Search,
                     keyboardType = KeyboardType.Text,
@@ -283,31 +306,56 @@ fun SearchExampleChips(
 }
 
 /**
- * The syntax help: a heading, a one-line explanation and the example chips.
+ * The panel under the query box: a heading, a one-line explanation and either the
+ * syntax examples or the tags being offered.
  *
- * One definition for all three places a query can be typed -- the search screen
- * itself, its dialog, and the dialog Home opens -- so the help cannot say three
- * different things in three different places.
+ * One block, two sets of contents. The heading and the sentence stay put and only
+ * what is under them changes, because the alternative -- two different blocks
+ * swapping places on the first keystroke -- made the text under the field jump: the
+ * paragraph vanished exactly when a half-written query got confusing, and what
+ * replaced it was a different shape.
+ *
+ * This is the shape that was always here. An earlier revision of the suggestion
+ * feature replaced it with a card of rows, and a card is not what this screen wants:
+ * the help was a paragraph of text with chips under it, sitting on the page rather
+ * than floating over it, and it still is.
  */
 @Composable
 fun SearchHintBlock(
-    onExampleClick: (String) -> Unit,
+    /** The one line above the list, e.g. "Tap a tag to add it to the query." */
+    description: String,
     modifier: Modifier = Modifier,
+    /**
+     * A heading override. Null keeps "Search syntax"; a suggestion list passes
+     * "Suggestions" so the block says what it is currently showing.
+     */
+    title: String? = null,
+    /**
+     * The syntax examples. Null while a suggestion list is being shown -- those rows
+     * are the contents in that state, not an addition to it.
+     */
+    onExampleClick: ((String) -> Unit)? = null,
+    /** Rows standing in for the examples, when there is something to suggest. */
+    suggestions: (@Composable () -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            stringResource(R.string.search_syntax_title),
+            text = title ?: stringResource(R.string.search_syntax_title),
             style = MaterialTheme.typography.titleSmall,
         )
         Text(
-            stringResource(R.string.search_syntax_desc),
+            text = description,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        SearchExampleChips(onExampleClick = onExampleClick)
+
+        if (onExampleClick != null) {
+            SearchExampleChips(onExampleClick = onExampleClick)
+        }
+        suggestions?.invoke()
     }
 }
 

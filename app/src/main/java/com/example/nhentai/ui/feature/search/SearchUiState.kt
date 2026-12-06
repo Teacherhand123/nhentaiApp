@@ -5,6 +5,7 @@ import com.example.nhentai.domain.model.FeedFilter
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.domain.search.ParsedQuery
+import com.example.nhentai.domain.search.SearchQueryParser
 
 /**
  * State of the search screen.
@@ -149,4 +150,41 @@ data class SearchUiState(
     val showEmptyResults: Boolean
         get() = hasSearched && !isLoading && !isPageLoading &&
             error == null && galleries.isEmpty() && !hasSyntaxError && !isEmptyQuery
+
+    companion object {
+        /**
+         * The state a screen opened on [query] starts in.
+         *
+         * A route that carries a query is not a visitor arriving at an empty search
+         * screen -- it is a search already asked for, by a tag tap or by the dialog on
+         * Home. Composing the default state for it drew one frame of "nothing typed
+         * yet": an empty full-width field, the syntax help where the results were
+         * about to be, and a header that had to shrink back a moment later.
+         *
+         * So the text is seeded in all three slots at once -- [query] for the field,
+         * [activeTypedQuery] so the screen does not report itself as still being
+         * edited, and [activeQuery] so the grid does not fall into its empty-query
+         * branch -- and the flags say "a request is on its way" rather than "nothing
+         * has been asked". [hasSearched] stays false: nothing has come back yet.
+         *
+         * A blank query returns the plain defaults, which is what a screen opened
+         * without a route argument wants.
+         */
+        fun seededFrom(query: String): SearchUiState {
+            if (query.isBlank()) return SearchUiState()
+
+            return SearchUiState(
+                query = query,
+                // Parsed here as well: the field colours its tokens from this on the
+                // very first frame, and an empty token list would draw a plain
+                // sentence that recoloured itself a moment later. A malformed query
+                // parses into its complaint, which is what the screen wants to show
+                // anyway.
+                parsed = SearchQueryParser.parse(query),
+                activeQuery = query,
+                activeTypedQuery = query,
+                isLoading = true,
+            )
+        }
+    }
 }

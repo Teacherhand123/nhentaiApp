@@ -2,6 +2,7 @@ package com.example.nhentai.data.remote
 
 import com.example.nhentai.data.remote.dto.ApiKeyCreatedDto
 import com.example.nhentai.data.remote.dto.ApiKeyDto
+import com.example.nhentai.data.remote.dto.AutocompleteRequestDto
 import com.example.nhentai.data.remote.dto.CaptchaInfoDto
 import com.example.nhentai.data.remote.dto.CommentDto
 import com.example.nhentai.data.remote.dto.ConfigDto
@@ -261,6 +262,24 @@ interface NhentaiApi {
         @Path("tag_type") tagType: String,
         @Path("slug") slug: String,
     ): TagDto
+
+    /**
+     * `POST /api/v2/tags/search` — name-prefix autocomplete.
+     *
+     * A `POST` for a read, because the request carries a body. The server meters it
+     * on its own budget — 30/min anonymously — which is three times what `/search`
+     * allows and is the reason a suggestion panel can exist at all.
+     *
+     * Matching is by *prefix*, not substring: `ack` finds nothing where `jack`
+     * finds the artist. Ranked by usage, so the first entry for a short prefix is
+     * the one with the most galleries behind it.
+     *
+     * An empty [AutocompleteRequestDto.query] is legal and returns the most-used
+     * tags of the requested type. The app never sends it, deliberately: an empty box
+     * should stay quiet rather than spend a request on an answer nobody asked for.
+     */
+    @POST("api/v2/tags/search")
+    suspend fun searchTags(@Body request: AutocompleteRequestDto): List<TagDto>
 
     // endregion
 

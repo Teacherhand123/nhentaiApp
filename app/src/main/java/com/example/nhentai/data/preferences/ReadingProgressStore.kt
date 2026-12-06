@@ -164,8 +164,39 @@ class ReadingProgressStore @Inject constructor(
      * Records progress from a caller that is shutting down.
      *
      * `onCleared` runs after the view model's own scope is cancelled, so a coroutine
-     * launched there would be cancelled before it reached the disk. This uses a
-     * store-level scope instead, which lives as long as the process.
+     * launched there is cancelled before it runs a line. That is certain, it is the
+     * failure this method exists for, and handing the write to a store-level scope is
+     * what fixes it.
+     *
+     * # The window closes later than "never", and sooner than "always"
+     *
+     * Two confident explanations of DataStore's cancellation behaviour have already
+     * been written here, and neither was checked. What the three possible moments
+     * actually do -- the first and third measured, see
+     * `ReadingProgressStoreCancellationTest`:
+     *
+     *  - A launch whose scope is cancelled **before it is scheduled** never runs, so
+     *    the write is lost. This is the case `recordInBackground` exists for.
+     *  - A write cancelled **after its transform completed** is committed. Asserted in
+     *    the test, but close to trivial: the bytes were already down.
+     *  - A transform **still running** when the caller's scope is cancelled is
+     *    interrupted where it stands, and its update is dropped rather than half
+     *    written: `transformAndWrite` takes the file lock on the actor's job but runs
+     *    the transform under `withContext(callerContext)`, which carries the caller's
+     *    job. The store survives -- a later write from a live scope still lands.
+     *
+     * The second row is the one a reader will want most and the one not pinned: the
+     * ack comes back inside the same round trip, so the window could not be hit
+     * reliably and an assertion passing for the wrong reason would be worse than none.
+     * `updateData` handing the transform to an actor on DataStore's own scope, then
+     * suspending on that actor's ack, is the reason to expect it to commit -- that much
+     * is reasoning rather than evidence.
+     *
+     * So the sibling note in `HomeViewModel.applyFilter` is right to call its write
+     * fragile, and the mechanism it names is wrong: what loses that write is the
+     * transform running on `viewModelScope`, not the queue belonging to it. The window
+     * is real enough that a revision which cares should await the write or hand it to a
+     * scope that outlives the view model -- which is what this method does.
      */
     fun recordInBackground(galleryId: Long, page: Int, pageCount: Int) {
         scope.launch { record(galleryId, page, pageCount) }

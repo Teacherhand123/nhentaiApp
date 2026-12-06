@@ -54,14 +54,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.repository.GallerySortOrder
+import com.example.nhentai.domain.search.QueryTerms
+import com.example.nhentai.domain.search.SearchToken
+import com.example.nhentai.domain.search.SuggestionQuery
 import com.example.nhentai.ui.common.searchLabel
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.gallerySkeletonItems
 import com.example.nhentai.ui.component.FloatingPill
+import com.example.nhentai.ui.component.GalleryGridDefaults
 import com.example.nhentai.ui.component.RoundActionButton
 import com.example.nhentai.ui.component.RoundActionDefaults
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
+import com.example.nhentai.ui.component.QueryTermsRow
 import com.example.nhentai.ui.feature.home.FeedFilterSheet
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
@@ -92,6 +97,7 @@ fun SearchRoute(
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: SearchViewModel = hiltViewModel(),
+    suggestions: SearchSuggestionsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     // Survives leaving the composition, so returning from a gallery lands where the
@@ -179,6 +185,9 @@ fun SearchRoute(
             // the collapse lives in SearchContent, keyed on the counter, rather than
             // here where it would run regardless of whether a search started.
             viewModel.submit()
+            // A suggestion panel under a query that has just been sent is an answer
+            // to a question already answered.
+            suggestions.clear()
         },
         onSortChange = viewModel::onSortChange,
         onFilterClick = { showFilterSheet = true },
@@ -193,6 +202,14 @@ fun SearchRoute(
         onGalleryClick = onGalleryClick,
         gridState = gridState,
         chromeFraction = chrome.fraction,
+        suggestions = suggestions,
+        onRemoveTerm = { token ->
+            // The typed query, not the composed one: the capsule's range was measured
+            // in what the user wrote, and cutting a span out of a string that also
+            // carries the funnel's inherited terms would remove the wrong characters.
+            val next = QueryTerms.without(uiState.activeTypedQuery, token.range)
+            viewModel.removeTerm(next)
+        },
         modifier = modifier,
     )
 
@@ -223,6 +240,15 @@ private fun SearchContent(
     onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     gridState: LazyGridState,
     chromeFraction: Float,
+    suggestions: SearchSuggestionsViewModel,
+    /**
+     * Drops one term from the running query and re-runs it.
+     *
+     * Resolved here rather than in the view model because the deletion is a string
+     * operation on the *typed* query, which only this screen holds -- the view model
+     * has no business knowing where in the source string a token sat.
+     */
+    onRemoveTerm: (SearchToken) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // The field owns cursor and selection; the text also lives in the ViewModel so
@@ -235,6 +261,20 @@ private fun SearchContent(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
+    // Where the caret sits in `fieldValue`, for the suggestion panel.
+    //
+    // Tracked here rather than read off `fieldValue` inside the effect below: a
+    // caret move is not an edit, so it does not change `fieldValue.text` and would
+    // not retrigger a `LaunchedEffect` keyed only on the text -- the panel would keep
+    // describing the previous word after the user tapped back into an earlier one.
+    var caret by remember(uiState.query) { mutableIntStateOf(uiState.query.length) }
+
+    val suggestionState by suggestions.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(fieldValue.text, caret) {
+        suggestions.onPrefixChanged(SuggestionQuery.resolve(fieldValue.text, caret))
+    }
+
     // Whether the screen is in its no-results state, where the field owns the row.
     //
     // Once a search has run the header belongs to the results -- chips and a round
@@ -244,7 +284,14 @@ private fun SearchContent(
     //
     // Cleared on submit so the chips and the button come back the moment there are
     // results to look at.
-    var boxOpen by remember { mutableStateOf(uiState.activeQuery.isNotEmpty() || !uiState.hasSearched) }
+    // Seeded false when the route already carries a query. Such a screen is not a
+    // visitor arriving at an empty search box -- the search has been asked for
+    // already -- so the header belongs to the results from the first frame. Leaving
+    // it true drew a full-width empty field for the length of the push animation and
+    // then collapsed it.
+    var boxOpen by remember {
+        mutableStateOf(uiState.activeQuery.isEmpty() && !uiState.hasSearched)
+    }
 
     // Whether the search dialog is up.
     //
@@ -281,11 +328,23 @@ private fun SearchContent(
     // `LaunchedEffect(Unit)` rather than keyed on state: this is a one-shot for the
     // first composition of the destination. Returning from a gallery re-enters the
     // composition, but by then `hasSearched` is true and nothing happens.
+    // A route that already carries a query is excluded: that search has been asked
+    // for, the field is showing its results, and pulling the keyboard up over them
+    // would undo the thing the user just did on the previous screen.
     LaunchedEffect(Unit) {
-        if (!uiState.hasSearched) focusRequester.requestFocus()
+        if (!uiState.hasSearched && uiState.activeQuery.isEmpty()) {
+            focusRequester.requestFocus()
+        }
     }
 
     // Measured, not assumed -- the same lesson Home's pill taught.
+    //
+    // This is the height of the header *below the status bar*: the inset is
+    // subtracted at the point of measurement below, because the Column that is
+    // measured applies `windowInsetsPadding(statusBars)` itself and so reports a
+    // height that already includes it. Adding the inset again at the call site (see
+    // `topInset` further down) is what made this screen's first row of cards start
+    // 156px lower than the feed's.
     var headerHeight by remember { mutableStateOf(0.dp) }
     var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
 
@@ -358,6 +417,9 @@ private fun SearchContent(
             // note about `maxOf` avoids.
             topInset = statusBarInset + headerHeight,
             bottomInset = pagerHeight,
+            // The header draws the hint block while the field is being written into,
+            // so the copy down here has to stand aside or the help appears twice.
+            showHint = !editing,
         )
 
         // Header, floating. Never removed from composition: an early return would
@@ -370,11 +432,23 @@ private fun SearchContent(
                     alpha = headerVisibility.coerceIn(0f, 1f)
                 }
                 .onSizeChanged { size ->
-                    val measured = with(density) { size.height.toDp() }
+                    // The column carries the status-bar padding, so the measurement
+                    // already includes it. Subtracting it here is what keeps
+                    // `headerHeight` a pure "how much header" number, which is all
+                    // the grid wants -- it adds the inset itself.
+                    val measured = with(density) { size.height.toDp() } - statusBarInset
                     if (measured != headerHeight) headerHeight = measured
                 }
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                // No vertical padding at the bottom.
+                //
+                // The row already stands off the status bar by the window inset, and
+                // the grid reserves exactly this column's height below the inset. A
+                // bottom pad here was therefore space reserved twice -- and the row of
+                // cards started visibly lower than the feed's, which is the thing this
+                // whole pair of numbers exists to line up.
+                .padding(horizontal = 12.dp)
+                .padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // One row, and only ever one of the two controls in it.
@@ -404,13 +478,16 @@ private fun SearchContent(
                         tokens = uiState.parsed.tokens,
                         onClear = {
                             fieldValue = TextFieldValue("")
+                            caret = 0
                             onClear()
+                            suggestions.clear()
                         },
                         onSearch = onSubmit,
                         modifier = Modifier.fillMaxWidth(),
                         // Focus modifiers go into the field itself; see the note on
                         // `fieldModifier` in SearchField.
                         fieldModifier = Modifier.focusRequester(focusRequester),
+                        onCaretChanged = { caret = it },
                     )
                 } else {
                     // The sort chips and the funnel are mutually exclusive, and the
@@ -423,17 +500,41 @@ private fun SearchContent(
                     // using. With the funnel off there is no other way to ask for
                     // anything, so the chips come back and the row behaves exactly
                     // as it did before the funnel existed.
-                    if (!uiState.showFilter && showSortRow) {
+                    val removable = if (!editing && uiState.hasSearched) {
+                        QueryTerms.of(uiState.activeTypedQuery)
+                    } else {
+                        emptyList()
+                    }
+                    val showSortChips = !uiState.showFilter && showSortRow
+
+                    if (showSortChips) {
                         SortChipRow(
                             selected = uiState.sort,
                             onSelect = onSortChange,
-                            // Takes the leftover width and scrolls horizontally, so
-                            // the chips that do not fit are reachable by swiping
-                            // rather than being squeezed into illegibility.
-                            modifier = Modifier.weight(1f),
+                            // Shares the flexible space with the capsules rather
+                            // than taking it all: both scroll internally, so a
+                            // narrower share costs a swipe rather than a control.
+                            // The capsules are given the larger share because they
+                            // describe *this* search, where the chips are one
+                            // setting.
+                            modifier = Modifier.weight(if (removable.isEmpty()) 1f else 0.8f),
                         )
-                        Spacer(Modifier.width(8.dp))
-                    } else {
+                        Spacer(Modifier.width(6.dp))
+                    }
+
+                    // The running query, in the space the buttons leave.
+                    //
+                    // `activeTypedQuery`, not `query`: the capsules have to describe
+                    // the search that produced what is on screen, and the field is
+                    // allowed to hold something else while it is being edited.
+                    if (removable.isNotEmpty()) {
+                        QueryTermsRow(
+                            tokens = removable,
+                            onRemove = onRemoveTerm,
+                            modifier = Modifier.weight(if (showSortChips) 1.2f else 1f),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    } else if (!showSortChips) {
                         Spacer(Modifier.weight(1f))
                     }
 
@@ -464,6 +565,74 @@ private fun SearchContent(
                         onClick = { showSearchDialog = true },
                     )
                 }
+            }
+
+            // The hint block, which is where the examples have always lived.
+            //
+            // Its shape does not change. Only its *contents* do: an empty box shows
+            // the syntax help, and a word being typed swaps the heading, the sentence
+            // and the example chips for the tag list, in the same place at the same
+            // size. That is the whole reason this is one block rather than a help
+            // paragraph and a separate card -- a card appearing over the page was a
+            // different shape arriving at the first keystroke.
+            if (editing) {
+                // The block switches over as soon as there is something to ask for,
+                // not as soon as something has come back: the switch is what the
+                // request is *for*, and waiting for the answer would leave the
+                // examples up through the debounce and then swap them at the same
+                // moment the chips landed.
+                val hasSuggestions = suggestionState.isLoading ||
+                    suggestionState.items.isNotEmpty()
+                SearchHintBlock(
+                    title = if (hasSuggestions) {
+                        stringResource(R.string.search_suggest_title)
+                    } else {
+                        null
+                    },
+                    description = if (hasSuggestions) {
+                        stringResource(R.string.search_suggest_desc)
+                    } else {
+                        stringResource(R.string.search_syntax_desc)
+                    },
+                    // Examples and the tag list are alternatives, not companions: the
+                    // block has one set of contents, and which one depends on whether
+                    // the field has something the server can answer.
+                    onExampleClick = if (hasSuggestions) null else onExampleClick,
+                    suggestions = if (hasSuggestions) {
+                        {
+                            SearchSuggestionsPanel(
+                                items = suggestionState.items,
+                                isLoading = suggestionState.isLoading,
+                                onPick = { tag ->
+                                    SuggestionQuery.apply(fieldValue.text, caret, tag)
+                                        ?.let { applied ->
+                                            fieldValue = TextFieldValue(
+                                                applied.text,
+                                                TextRange(applied.caret),
+                                            )
+                                            caret = applied.caret
+                                            onQueryChange(applied.text)
+                                        }
+                                },
+                                onPickSpecial = { keyword ->
+                                    val applied = SuggestionQuery.applyKeyword(
+                                        fieldValue.text,
+                                        caret,
+                                        keyword,
+                                    )
+                                    fieldValue = TextFieldValue(
+                                        applied.text,
+                                        TextRange(applied.caret),
+                                    )
+                                    caret = applied.caret
+                                    onQueryChange(applied.text)
+                                },
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
             }
 
             // The underline in the field says "something here is wrong"; this says
@@ -542,12 +711,17 @@ private fun Results(
     onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     topInset: Dp,
     bottomInset: Dp,
+    /**
+     * False while the query is being written, when the header carries the hint block
+     * itself and a second copy here would say everything twice.
+     */
+    showHint: Boolean,
 ) {
     when {
         uiState.isEmptyQuery -> {
-            // The same hint block the dialogs use, so the help reads identically
-            // wherever a query can be typed.
+            if (!showHint) return
             SearchHintBlock(
+                description = stringResource(R.string.search_syntax_desc),
                 onExampleClick = onExampleClick,
                 modifier = Modifier
                     .fillMaxSize()
@@ -597,17 +771,20 @@ private fun Results(
 
         else -> {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
+                // The same numbers as the feed's grid, from one place. These were
+                // literals here and literals there; two sets of the same three values
+                // is exactly the pair that drifts.
                 contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
+                    start = GalleryGridDefaults.Spacing,
+                    end = GalleryGridDefaults.Spacing,
                     top = topInset,
-                    bottom = bottomInset + 12.dp,
+                    bottom = bottomInset + GalleryGridDefaults.Spacing,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(GalleryGridDefaults.Spacing),
+                verticalArrangement = Arrangement.spacedBy(GalleryGridDefaults.Spacing),
             ) {
                 // The skeleton is drawn by this grid rather than by a branch above
                 // it.

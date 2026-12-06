@@ -257,7 +257,18 @@ fun NhentaiApp(
                         type = NavType.StringType
                     },
                 ),
-                enterTransition = { accountSubEnter() },
+                // A cross-fade rather than the horizontal push the other pushed
+                // screens use.
+                //
+                // A search opened with a query in hand is a *result set* being
+                // pushed, not a form arriving: its first frame is the grid skeleton,
+                // and the thing underneath is the feed those results belong to. Sliding
+                // it in from the right moved an opaque page over the feed for 220ms,
+                // which is what made the transition read as a screen appearing rather
+                // than as an answer replacing a question. Fading it keeps the
+                // destination invisible until it is drawn, and 180ms is short enough
+                // that it does not become a pause before the results.
+                enterTransition = { fadeIn(animationSpec = tween(180)) },
                 exitTransition = { accountSubExit() },
                 popEnterTransition = { accountSubPopEnter() },
                 popExitTransition = { accountSubPopExit() },

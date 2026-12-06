@@ -1,6 +1,10 @@
 package com.example.nhentai.ui.navigation
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
@@ -199,26 +203,41 @@ enum class SettingsSectionKey(
  * Destinations rendered as items of the bottom navigation bar.
  *
  * Declaration order is the on-screen order -- `BottomBar` iterates `entries`.
+ *
+ * Each entry carries two glyphs. [icon] is the resting, outlined form; [selectedIcon]
+ * is drawn inside the accent disc when this destination is the current one. Both are
+ * declared here rather than derived from [icon]'s name so that adding a destination
+ * fails to compile until somebody decides what it looks like selected -- the same
+ * reason the settings sections carry their own icons.
  */
 enum class TopLevelDestination(
     val destination: Destination,
     val labelResId: Int,
     val icon: ImageVector,
+    val selectedIcon: ImageVector,
 ) {
-    HOME(Destination.Home, com.example.nhentai.R.string.nav_home, Icons.Outlined.Home),
+    HOME(
+        Destination.Home,
+        com.example.nhentai.R.string.nav_home,
+        Icons.Outlined.Home,
+        Icons.Filled.Home,
+    ),
     FAVORITES(
         Destination.Favorites,
         com.example.nhentai.R.string.nav_favorites,
         Icons.Outlined.FavoriteBorder,
+        Icons.Filled.Favorite,
     ),
     DOWNLOADS(
         Destination.Downloads,
         com.example.nhentai.R.string.nav_downloads,
         Icons.Outlined.Download,
+        Icons.Filled.Download,
     ),
     SETTINGS(
         Destination.Settings,
         com.example.nhentai.R.string.nav_settings,
         Icons.Outlined.Settings,
+        Icons.Filled.Settings,
     ),
 }

@@ -1,6 +1,6 @@
 package com.example.nhentai.ui.navigation
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -119,11 +119,36 @@ private fun BottomBarItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tint = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    // The selected item is *filled*, not merely tinted.
+    //
+    // A colour change alone is easy to miss on a bar with no labels -- all four
+    // glyphs sit on the same surface at the same size, and the eye reads a tint
+    // difference as a rendering quirk before it reads it as a position. So the
+    // shape changes too: the selected destination swaps its outlined glyph for the
+    // filled variant -- see [TopLevelDestination.selectedIcon] -- and fills it with
+    // `primary`.
+    //
+    // The fill is the icon's own interior, not a disc behind it. A quad is a
+    // container, and a container says "this item is highlighted"; what was asked
+    // for is that the *glyph itself* turns into the theme colour, which is what the
+    // filled variant is for. It also means the bar needs no extra geometry: the
+    // four items stay one size whether selected or not, so nothing shifts when the
+    // selection moves.
+    //
+    // `animateColorAsState` rather than a snap: the bar itself slides and fades over
+    // 280ms ([ChromeVisibility]), and a fill that appeared in one frame inside a bar
+    // that is moving would read as two systems rather than one. The glyph swap is not
+    // animated -- the two variants share a viewport and a silhouette, so a cross-fade
+    // between them would only add mush.
+    val tint by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(SELECTION_FILL_MS),
+        label = "bottomBarTint",
+    )
 
     Box(
         modifier = modifier
@@ -137,7 +162,10 @@ private fun BottomBarItem(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = destination.icon,
+            // `destination.icon` is the outlined variant; the filled one is resolved
+            // from the same enum so a destination added later cannot be selected
+            // without also saying what it looks like selected.
+            imageVector = if (selected) destination.selectedIcon else destination.icon,
             contentDescription = stringResource(destination.labelResId),
             tint = tint,
             modifier = Modifier.size(ICON_SIZE),
@@ -147,5 +175,10 @@ private fun BottomBarItem(
 
 private const val BAR_SCRIM_ALPHA = 0.82f
 private const val SCROLL_FADE_MS = 220
+
+/** How long the selection fill takes to settle. Matches the bar's own motion. */
+private const val SELECTION_FILL_MS = 280
+
 private val ICON_SIZE = 26.dp
+
 private val TOP_EDGE_FADE = 12.dp

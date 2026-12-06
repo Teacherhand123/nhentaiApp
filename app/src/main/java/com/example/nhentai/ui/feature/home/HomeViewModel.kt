@@ -154,42 +154,50 @@ class HomeViewModel @Inject constructor(
     /**
      * Fetches one page for [filter].
      *
-     * Two different endpoints, one shape: the unfiltered feed is the plain listing,
-     * and anything narrower goes through search, which is the only endpoint that
-     * accepts all four filters together. Going through search for a sort-only
-     * filter is not a wasted abstraction -- `/search` is where `popular-today` and
-     * friends live for arbitrary listings.
+     * Two endpoints, one shape. `/search` is the only one that accepts the funnel's
+     * terms and an order at the same time; `/galleries` is the plain newest-first
+     * listing and takes nothing but a page number. So the endpoint is chosen by
+     * whether the filter narrows anything -- see the note in the body.
      */
     private suspend fun fetchPage(
         filter: FeedFilter,
         page: Int,
     ): Result<Paged<Gallery>> {
-        // A sort is a reason to go through search even with nothing else set.
+        // The endpoint follows what the filter *is*, never its sort.
         //
-        // The listing endpoint does not honour `sort` at all: `?sort=popular-today`
-        // comes back id-descending, identical to a request with no `sort`, while
-        // `/search` ranks the same five values by favourites. So "popular today"
-        // picked in the funnel -- which offers that row -- did nothing, and the
-        // feed and a search with the same filter disagreed about the order.
+        // `/galleries` accepts `page` and `per_page` and nothing else: it has no
+        // `query` parameter and ignores `sort` outright -- `?sort=popular-today`
+        // answers with the same id-descending list as a request carrying no `sort`
+        // at all (verified against the live API). `/search` is the only endpoint
+        // that takes terms and an order together, and it honours both: the same
+        // `language:chinese pages:>10 uploaded:<3d` sent with `sort=date` and with
+        // `sort=popular-today` returns the same 199 galleries in two different
+        // orders.
         //
-        // Sorting here therefore means going to `/search`, which is what a search
-        // *is*: one with nothing typed, matching everything.
-        val query = filter.toSearchQuery()
-        if (filter.sort == GallerySortOrder.DATE) {
-            // Newest first, in the order the listing already returns. The
-            // unfiltered case asks the cheaper endpoint, and with no terms set it
-            // is the same catalogue either way.
+        // # The bug this replaces
+        //
+        // This used to branch on `sort == DATE`, and that branch called the listing
+        // with no terms at all. It looked harmless because the listing *is* newest
+        // first -- but it has nowhere to put a query, so "Chinese, 10+ pages, past
+        // 3 days, newest first" left the device as a bare `/galleries?page=N` and
+        // three of the four funnel rows did nothing. The popular sorts were spared
+        // because they already went through `/search` and carried their terms
+        // along, which is precisely the asymmetry that was reported: 最新 ignored
+        // the filter, 今日/本周/本月/全部时间 did not.
+        if (filter.isDefault) {
+            // Nothing set: the plain catalogue, newest first. Cheaper, and the only
+            // route that serves [PAGE_SIZE] items a page -- `/search` ignores
+            // `per_page` and answers 25 whatever is asked for.
             return galleryRepository.getLatestGalleries(page = page, perPage = PAGE_SIZE)
         }
 
-        // Not `/search` with an empty `query`: the endpoint rejects a blank one,
-        // so a sort with nothing else in it would fail rather than return
-        // anything. The query still has to be a real expression -- this one
-        // excludes an impossible language, which the server accepts and which
-        // matches everything. Verified against the live API: `total` comes back at
-        // the server's 500-result cap, ordered by favourites.
+        // Not `/search` with an empty `query`: the endpoint rejects a blank one, so
+        // a filter that is only a sort needs a real expression. This one excludes an
+        // impossible language, which the server accepts and which matches
+        // everything. Verified against the live API: `total` comes back at the
+        // server's 500-result cap.
         return galleryRepository.search(
-            query = query.ifBlank { MATCH_ALL_QUERY },
+            query = filter.toSearchQuery().ifBlank { MATCH_ALL_QUERY },
             sort = filter.sort,
             page = page,
         )
@@ -287,10 +295,25 @@ class HomeViewModel @Inject constructor(
      * So an unchanged filter is a no-op, and a changed one resets to page 1 because
      * page 40 of the old result set means nothing in the new one.
      *
-     * The old galleries are deliberately left in place. Clearing them here was why no
-     * skeleton showed: `loadPage` decides `isFirstLoad` from the list it is handed,
-     * and an already-empty list reads as an ordinary load rather than as a new result
-     * set. Leaving them means the next state has a reason to draw blocks.
+     * # The list is cleared, and that is what carries the change
+     *
+     * The old galleries go. They answer a filter that no longer applies, so leaving
+     * them would put a grid of covers on screen for a question the user has moved past,
+     * with the rows behind it already showing the new one.
+     *
+     * Clearing is also what makes the state describe itself: `loadPage` decides
+     * `isFirstLoad` from the list it is handed, and an empty list reads as a first load
+     * rather than a page jump. An earlier version of this comment claimed the opposite
+     * -- that the old galleries were deliberately kept "so the next state has a reason
+     * to draw blocks" -- and then described a version of the function that was never
+     * written, because the line below it cleared them anyway. Blocks are not the reason:
+     * `galleries.isEmpty()` is true either way, so the skeleton matches whether or not
+     * anything was cleared here.
+     *
+     * What clearing actually decides is the failure path. If the new query fails, the
+     * error branch of the screen owns it -- but only on `galleries.isEmpty()`. With
+     * cards still in place the failure would be reduced to a banner over results that
+     * are no longer what was asked for, and no error view would appear at all.
      */
     fun applyFilter(filter: FeedFilter) {
         val current = _uiState.value.filter
@@ -298,19 +321,42 @@ class HomeViewModel @Inject constructor(
 
         // Fire-and-forget on purpose, and the risk that carries is real.
         //
-        // The write is not awaited: this is a suspend function, but `applyFilter`
-        // is not, and the sheet has already dismissed by the time its result could
-        // be used. Awaited or not, the edit runs in `viewModelScope`, which is
-        // cancelled when the view model clears -- so a screen torn down in the same
-        // frame as the save can lose the write before it reaches disk, and the
-        // filter then applies once and is gone on the next launch.
+        // The write is not awaited: `applyFilter` is not a suspend function, and the
+        // sheet has already dismissed by the time a result could be used. Awaited or
+        // not, the edit runs in `viewModelScope`, which is cancelled when the view
+        // model clears -- so a screen torn down around the save can lose it, the
+        // filter then applies once, and it is gone on the next launch.
         //
-        // That window has not been fixed, only made small: DataStore's edit is
-        // ordered ahead of the scope's cancellation for any subscription already
-        // running, and the home screen outlives the sheet that triggered this. A
-        // revision that reorders this -- or one that moves the save behind an
-        // early return -- should hand it to a scope that outlives the view model
-        // rather than trusting the current shape.
+        // # How narrow the window actually is
+        //
+        // It is not "the whole write", and it is not nothing either. Two of the three
+        // moments are pinned against a real DataStore in
+        // `ReadingProgressStoreCancellationTest`:
+        //
+        //  - a launch whose scope is cancelled before it is scheduled never runs, so
+        //    the write is lost;
+        //  - a transform still running when the scope is cancelled is interrupted, and
+        //    that update is dropped -- cleanly, and without taking the store with it.
+        //
+        // The third moment -- cancelled after the transform finished, while `edit`
+        // waits on the actor's ack -- is expected to commit, but is *not* pinned: the
+        // ack returns inside the same round trip, so the window cannot be hit reliably
+        // and a test that passed for the wrong reason would be worse than none.
+        //
+        // That third moment is also why this rarely bites in practice.
+        // `filterPreferences.save` does its work in a transform that touches no disk
+        // and never suspends for long, so it is almost never the row that fails. The
+        // first row is the one this comment used to describe wrongly, by saying
+        // DataStore "orders the edit ahead of the scope's cancellation". It does not:
+        // what interrupts a write is that the transform runs under
+        // `withContext(callerContext)` inside `DataStoreImpl.transformAndWrite`, so it
+        // carries *this* scope's job rather than the write actor's.
+        //
+        // Not fixed, only understood. A revision that cares should await the write, or
+        // hand it to a scope that outlives the view model the way
+        // `ReadingProgressStore.recordInBackground` does -- and should keep the launch
+        // last, so the in-memory state has already moved on by the time the view model
+        // could be torn down.
         //
         // An earlier comment here claimed the opposite, that this was "not
         // fire-and-forget", which described a fix that was never applied.
@@ -318,8 +364,13 @@ class HomeViewModel @Inject constructor(
 
         _uiState.update { it.copy(filter = filter) }
 
-        // A new result set starts at page 1, and the grid is about to be replaced,
-        // so this is a first load rather than a page jump.
+        // Page 1, and the previous cards dropped -- both halves describe a result set
+        // the new filter replaced.
+        //
+        // Dropping them is also what makes `loadPage` read this as a first load, since
+        // it derives that from the list it is handed: the skeleton comes up, and if the
+        // request fails the error view has an empty grid to take over. See the KDoc
+        // above for why that second half is the one that matters.
         _uiState.update { it.copy(galleries = emptyList(), currentPage = 1, totalPages = 1) }
         loadPage(1)
     }

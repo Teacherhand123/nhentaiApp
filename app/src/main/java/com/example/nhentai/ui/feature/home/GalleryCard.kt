@@ -40,6 +40,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.model.Language
+import com.example.nhentai.ui.component.GalleryGridDefaults
 import com.example.nhentai.ui.navigation.shared.MAX_THUMBNAIL_PX
 import com.example.nhentai.ui.theme.NhentaiTheme
 
@@ -113,7 +114,28 @@ fun GalleryCard(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f / gallery.heightToWidthRatio.coerceIn(0.5f, 1.8f))
+                // A fixed portrait box, not the cover's own proportions.
+                //
+                // This used to be `1f / gallery.heightToWidthRatio`, which made every
+                // card as tall as its own thumbnail. Almost every cover on the site is
+                // 250x353, so that looked uniform -- until a *spread* page showed up,
+                // a 250x188 landscape thumbnail, and its cell collapsed to little over
+                // half the height of the ones beside it.
+                //
+                // It is not rare, either: the search endpoint's results carry them
+                // routinely (verified against the live API -- `query=foot` returns
+                // 250x188 alongside 250x353), so the search grid was a ragged mix of
+                // short and tall cards while the feed looked tidy purely because the
+                // newest-first listing happened to be all portrait that day. A grid
+                // whose rows change height with their contents is unreadable: the eye
+                // cannot scan a column, and the page bar's page boundaries stop
+                // meaning anything visual.
+                //
+                // [GalleryGridDefaults.COVER_RATIO] is also what the skeleton uses, so
+                // a placeholder is now exactly the size of the card that replaces it
+                // rather than merely close. `ContentScale.Crop` already centred a cover
+                // in its box; it now has a consistent box to centre in.
+                .aspectRatio(1f / GalleryGridDefaults.COVER_RATIO)
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .onGloballyPositioned { coordinates ->

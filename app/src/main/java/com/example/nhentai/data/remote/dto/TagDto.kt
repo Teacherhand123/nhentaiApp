@@ -34,6 +34,25 @@ data class TagLinkDto(
     val handle: String,
 )
 
+/**
+ * `AutocompleteRequest` — the body of `POST /tags/search`.
+ *
+ * `type` is omitted from the JSON when null, which is what makes it mean "every
+ * kind": the endpoint treats a missing field as no filter, and an explicit `null`
+ * the same way. `limit` is capped at 50 by the server.
+ */
+@Serializable
+data class AutocompleteRequestDto(
+    val query: String,
+    val type: String? = null,
+    val limit: Int = DEFAULT_LIMIT,
+) {
+    companion object {
+        /** Ten is the server's own default; the panel draws six and asks for no more. */
+        const val DEFAULT_LIMIT = 10
+    }
+}
+
 /** Tag types accepted by `GET /tags/{tag_type}`. */
 enum class TagType(val value: String) {
     TAG("tag"),

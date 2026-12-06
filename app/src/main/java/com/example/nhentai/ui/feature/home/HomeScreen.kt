@@ -51,6 +51,7 @@ import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
+import com.example.nhentai.ui.component.GalleryGridDefaults
 import com.example.nhentai.ui.component.gallerySkeletonItems
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
@@ -377,7 +378,7 @@ private fun HomeContent(
         (uiState.isLoading && uiState.galleries.isEmpty()) || uiState.isPageLoading -> {
             // Same shape as the grid path: one `LazyVerticalGrid`, cells only.
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = gridContentPadding,
@@ -416,7 +417,7 @@ private fun HomeContent(
 
         else -> {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 // Hoisted above so the loading skeleton reserves the same space;
@@ -562,7 +563,7 @@ private fun HomeContent(
  * pill above it, so the pill's edges are flush with the cards below rather than a
  * couple of dozen pixels wider.
  */
-private val GRID_SPACING = 12.dp
+private val GRID_SPACING = GalleryGridDefaults.Spacing
 
 /**
  * Air between the status bar and the button row, and the button diameter.

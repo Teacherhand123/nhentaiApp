@@ -37,18 +37,12 @@ import androidx.compose.ui.unit.dp
  *
  * # Why the cells are all the same shape
  *
- * A real card reserves its box from the server-provided thumbnail ratio
- * (`Gallery.heightToWidthRatio`), clamped to 0.5..1.8. The skeleton has no such
- * data -- that is the entire reason it is on screen -- so it uses one ratio for
- * every cell.
- *
- * [SKELETON_CARD_RATIO] is the value `Gallery.heightToWidthRatio` falls back to
- * when it has no dimensions, rather than a number invented here: that fallback
- * already encodes "a typical thumbnail". Covers on this site are portrait and their
- * sizes cluster tightly around it, so in practice a card barely moves when it
- * replaces a block. A gallery of spread pages would be less close, and that is
- * accepted -- a per-card shape cannot be guessed, and guessing differently per cell
- * would be no more accurate.
+ * Every cell is the size the card will be, because both read
+ * [GalleryGridDefaults.COVER_RATIO]. That is not an approximation and it did not
+ * used to hold: the card sized itself from the gallery's own thumbnail, so a
+ * landscape cover drew a cell little more than half as tall as the block that had
+ * been standing in for it -- which meant a visible reflow at exactly the moment the
+ * skeleton was meant to prevent one.
  */
 fun LazyGridScope.gallerySkeletonItems(count: Int = SKELETON_CARD_COUNT) {
     items(count = count) {
@@ -78,11 +72,11 @@ private fun GalleryCardSkeleton() {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                // `aspectRatio` wants width/height, while SKELETON_CARD_RATIO is
-                // height/width -- the same inversion `Gallery.heightToWidthRatio`
-                // documents. Written as a division so the conversion stays visible
-                // rather than looking like a stray magic number.
-                .aspectRatio(1f / SKELETON_CARD_RATIO)
+                // `aspectRatio` wants width/height, while COVER_RATIO is height/width
+                // -- the same inversion `Gallery.heightToWidthRatio` documents. Written
+                // as a division so the conversion stays visible rather than looking
+                // like a stray magic number.
+                .aspectRatio(1f / GalleryGridDefaults.COVER_RATIO)
                 .clip(RoundedCornerShape(12.dp))
                 .background(block),
         )
@@ -102,16 +96,6 @@ private fun GalleryCardSkeleton() {
 }
 
 /**
- * Height over width, matching `Gallery.heightToWidthRatio`'s fallback.
- *
- * Not a constant chosen for looks: it is what the domain model returns when it has
- * no dimensions, which is exactly the skeleton's situation. Kept as a literal
- * because that fallback is a private default inside a `get` -- if it changes there,
- * this should change with it, and that comment is the only link between them.
- */
-private const val SKELETON_CARD_RATIO = 1.4f
-
-/**
  * Blocks drawn before the real cards replace them.
  *
  * One full page: sixty, which is what the feed asks for per request
@@ -124,9 +108,9 @@ private const val SKELETON_CARD_RATIO = 1.4f
  * scrollable during the wait. Sixty at two columns is thirty rows, far more than any
  * screen, so there is genuinely something to scroll to.
  *
- * Not imported from `HomeViewModel`: this is used by three screens and must not
- * depend on one of their view models. That also means the other two may ask for a
+ * Not imported from `HomeViewModel`: this is used by several screens and must not
+ * depend on one of their view models. That also means the others may ask for a
  * different page size -- the skeleton is then an upper bound rather than an exact
  * match, which is the harmless direction to be wrong in.
  */
-private const val SKELETON_CARD_COUNT = 60
+private const val SKELETON_CARD_COUNT = GalleryGridDefaults.SKELETON_CARD_COUNT

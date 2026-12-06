@@ -1,77 +1,70 @@
-# NhentaiClient
+# NhentaiClient 🍧
 
-An Android client for the [nhentai](https://nhentai.net) v2 REST API, built with
-Jetpack Compose.
+[English](README.en.md) · **中文**
 
----
+> [!WARNING]
+> **非官方软件。** 本项目与 [nhentai](https://nhentai.net) 无任何关联，亦未获其授权。
+> 纯属个人兴趣之作，由我一个人加上 AI 一起写成和用着，代码里凡是「为什么这样做」的
+> 解释都是这么来的——试出来的，不是设计出来的。欢迎再创作 ✨
 
-## Status
-
-Browsing, filtering and offline reading are complete:
-
-- **Home feed** — newest-first, paginated, with a filter that narrows by language,
-  page count, upload age and sort order. All four reach the request, including the
-  sort on the unfiltered feed — see [Feed filtering](#feed-filtering). The filter
-  persists between launches.
-- **Search** — the site's own query syntax, parsed and colour-coded locally so a
-  malformed term is pointed at rather than silently returning nothing. Typing never
-  spends a request; a query runs when the keyboard's search key is pressed. A search
-  **inherits the feed's filter** — see [The search screen inherits the feed's
-  filter](#the-search-screen-inherits-the-feeds-filter).
-- **Gallery detail** — tags grouped by kind, page thumbnails, related galleries,
-  and a [shared cover transition](#shared-cover-transition) from and back to list cards.
-  The title can be long-pressed to copy it; a long press on a tag starts a
-  [multi-tag selection](#multi-tag-search-from-the-detail-screen) that searches
-  several tags at once.
-- **Reader** — continuous scroll, pinch-to-zoom, prefetching (0–3 pages ahead, see
-  [Prefetching](#prefetching)), remembered position, and a tap-to-toggle **immersive
-  mode** that hides the system bars and the status-bar scrim.
-- **Downloads** — per-page, resumable, readable with no network at all.
-- **Favourites, sessions and API keys** on a signed-in account. Signing another device
-  out asks for confirmation, spins on that row while it runs, and reports the result.
-- **Settings** — a list of sections, each on its own screen: accent colour, light/dark,
-  storage limit, cache management, a **UI language switch** between English and
-  Chinese, and a manually triggered **update check**.
-- **In-app notifications** — transient messages from every screen, downloads
-  included, are announced by the same capsule banner dropping in from the top.
-- **Loading states** — the gallery grid and the detail screen fill with placeholders
-  rather than a spinner, and only if the data takes longer than 200 ms. See
-  [Loading states](#loading-states-are-skeletons-and-they-are-late-on-purpose).
-
-Bottom bar order is Home → Favourites → Downloads → Settings.
+一个用 Jetpack Compose 写的 [nhentai](https://nhentai.net) v2 REST API 客户端。
+只做浏览、收藏和下载，不做别的。
 
 ---
 
-## Requirements
+## 能做什么 🎈
 
-- Android Studio (AGP 9.x), JDK 17
+- **首页信息流** —— 最新优先，显式分页，可按语言、页数、上传时间、排序四项筛选，
+  筛选条件重启后仍在。四项**都**会真正进入请求，包括无筛选时的排序——见 [信息流筛选](#信息流筛选)。
+- **搜索** —— 站点自己的查询语法，本地解析并语法高亮，写错的词会被指出来而不是静默返回空。
+  打字不花请求，按下键盘的搜索键才发。搜索会**继承首页的筛选**——
+  见 [搜索继承首页的筛选](#搜索继承首页的筛选)。输入时会给出
+  [标签联想](#查询框下的标签联想)，提交后的查询以[可删除胶囊](#运行中的查询胶囊化)显示。
+- **详情页** —— 标签按类型分组、页面缩略图、相关作品，以及与列表卡片之间的
+  [共享封面转场](#共享封面转场)。标题长按复制；标签长按进入
+  [多标签搜索](#详情页的多标签搜索)。
+- **阅读器** —— 连续滚动、双指缩放、[预取](#预取)（前 0–3 页）、记忆位置，
+  点击切换**沉浸模式**（隐藏系统栏与状态栏遮罩）。
+- **下载** —— 逐页、可续传、断网可读。
+- **收藏 / 会话 / API keys** —— 需要登录。登出其他设备会先确认，那一行会转圈，结束有回执。
+- **设置** —— 列表套子页：主题色、明暗、存储上限、缓存管理、中英**界面语言切换**、
+  手动触发的**检查更新**。
+- **应用内通知** —— 所有屏幕的瞬时消息，包括下载，都由同一个从顶部落下的胶囊横幅播报。
+- **加载态** —— 网格与详情页用占位块而不是转圈，且只在整个请求超过 200 ms 后才出现。
+  见 [加载态](#加载态是骨架，而且故意迟到)。
+
+底栏顺序：首页 → 收藏 → 下载 → 设置。
+
+---
+
+## 环境 📦
+
+- Android Studio（AGP 9.x），JDK 17
 - Android SDK 37 / min SDK 26
-- A device or emulator running Android 8.0+
+- 设备或模拟器：Android 8.0+
 
 ---
 
-## Configuration
+## 配置 🔧
 
-Everything secret lives in `local.properties`, which is git-ignored:
+所有机密都在 `local.properties`（已被 git 忽略）：
 
 ```properties
 sdk.dir=/path/to/Android/Sdk
 NHENTAI_BASE_URL=https://nhentai.net/
 ```
 
-`NHENTAI_BASE_URL` can be pointed at a mock server without touching source.
+`NHENTAI_BASE_URL` 可以指向 mock 服务器，不需要改源码。
 
-### There is deliberately no bundled API key
+### 刻意不内置 API key
 
-An earlier build compiled a `NHENTAI_API_KEY` into the APK. That has been removed: a
-key shipped inside an application package is readable by anyone who unzips it, and it
-would spend *its owner's* rate-limit budget on a stranger's traffic. Every
-authenticated feature goes through the signed-in user's own token instead, and
-everything else works anonymously. See `AuthInterceptor` for the full reasoning.
+早期版本把 `NHENTAI_API_KEY` 编进了 APK，已经移除：包里的 key 谁解压谁都能拿到，
+而且会拿**它主人**的限流额度去跑陌生人的流量。需要认证的功能一律走登录用户自己的
+token，其余功能匿名就能用。理由写在 `AuthInterceptor` 里。
 
-### Release signing
+### 发布签名
 
-The release build signs with a keystore read from `local.properties`:
+release 从 `local.properties` 读签名：
 
 ```properties
 RELEASE_STORE_FILE=release.keystore
@@ -80,879 +73,762 @@ RELEASE_KEY_ALIAS=...
 RELEASE_KEY_PASSWORD=...
 ```
 
-Both the keystore and the passwords are git-ignored, and for good reason: an installed
-APK stays signed by the same key for its whole life, so losing the file means no future
-build can upgrade an installed copy, and committing it would let anyone else sign as
-this app. Without these properties `assembleRelease` still succeeds — it just produces
-an unsigned APK.
+keystore 和口令都被忽略是应该的：一个已安装的 APK 终生由同一把钥匙签名，
+丢了文件就再也升级不了已装好的副本，提交上去则任何人都能冒充本应用签名。
+四项缺失时 `assembleRelease` 仍会成功，只是产出未签名包。
 
-### Credentials are excluded from backup
+### 凭据排除在备份之外
 
-`res/xml/data_extraction_rules.xml` (API 31+) and `res/xml/backup_rules.xml` (API
-26–30) exclude one file from cloud backup and device transfer:
-`files/datastore/auth_tokens.preferences_pb`. Both rule files are needed: the platform
-only reads `dataExtractionRules` from Android 12, and this app supports Android 8.
+`res/xml/data_extraction_rules.xml`（API 31+）与 `res/xml/backup_rules.xml`
+（API 26–30）各排除**一个文件**：`files/datastore/auth_tokens.preferences_pb`。
+两份都需要——平台只在 Android 12 起读 `dataExtractionRules`，而本应用支持 Android 8。
 
-The tokens are stored unencrypted — see `AuthTokenStore` for that trade-off — so
-anything that can read the app's files can read the account. Backup is one of the
-things that can, and restoring a session onto a new phone is not a feature worth
-having: it hands the app a credential that may already have been revoked, and it then
-renders a signed-in state it cannot substantiate. The downloads directory is excluded
-for a different reason — it runs to gigabytes and is freely re-fetchable.
+token 是明文存储的（权衡见 `AuthTokenStore`），所以能读到应用文件的东西就能读到账号。
+备份正好就是其中一种。把会话还原到新手机也不值得当作功能：那会交给应用一个可能已被
+吊销的凭据，然后渲染出一个它证明不了的「已登录」状态。
 
-**One file, not the directory.** Every setting lives in the same `datastore/` folder —
-theme, language, feed filter, storage limit, reader preferences, reading progress — so
-excluding the folder to protect the tokens also excluded everything worth carrying to a
-new device. It did that for a release, while this section and the XML's own comment
-either claimed the opposite. The backup set in that period contained a WorkManager
-database and an empty `updates/` folder.
-
-The exclusion therefore names the file. That makes the string load-bearing across a
-boundary the compiler cannot see: rename the DataStore and the path silently stops
-matching. `AUTH_TOKEN_STORE_NAME` in `AuthTokenStore` is the single source of the name,
-and `BackupRulesTest` asserts both XML files exclude it — so a rename fails a test
-instead of uploading a refresh token. Run that test with `--rerun-tasks` after touching
-only the XML; Gradle otherwise leaves the task up to date.
-
-Settings are deliberately left in the backup, and now genuinely are. They are the one
-thing worth carrying across a device, and none of them identifies the user.
+**只排一个文件，不是整个目录。** 所有设置都在同一个 `datastore/` 里——主题、语言、
+筛选、存储上限、阅读器偏好、阅读进度——排除目录等于把值得带走的东西一起排掉。
+因此这条排除按文件名写死，这是一条编译器看不见的依赖：改名就会静默失效。
+`AUTH_TOKEN_STORE_NAME` 是文件名的唯一来源，`BackupRulesTest` 双向钉住它，
+所以改名会挂测试而不是上传 refresh token。只改了 XML 时记得加 `--rerun-tasks`。
 
 ---
 
-## Build
+## 构建 🛠️
 
 ```bash
-./gradlew assembleDebug          # debug build
-./gradlew assembleRelease        # signed release build
-./gradlew testDebugUnitTest      # 155 unit tests
+./gradlew assembleDebug          # debug
+./gradlew assembleRelease        # 签名 release
+./gradlew testDebugUnitTest      # 213 个单元测试
 ```
 
 ---
 
-## Architecture
+## 架构 🏗️
 
 ```
-data/       Retrofit services, DTOs, interceptors, repository implementations,
-            local storage, download engine
-domain/     Models and repository interfaces, free of Android types
-ui/         Compose screens, one package per feature
-di/         Hilt modules
+data/       Retrofit 服务、DTO、拦截器、仓储实现、本地存储、下载引擎
+domain/     模型与仓储接口，不依赖 Android 类型
+ui/         Compose 界面，每个功能一个包
+di/         Hilt 模块
 ```
 
-Single-activity Compose app. `ViewModel` + `StateFlow` per screen, Hilt for wiring,
-Coil 3 for images, Retrofit + kotlinx.serialization for the API, WorkManager for
-downloads, Preferences DataStore for anything that has to survive a restart.
+单 Activity。每屏一个 `ViewModel` + `StateFlow`，Hilt 装配，Coil 3 加载图片，
+Retrofit + kotlinx.serialization 访问 API，WorkManager 跑下载，
+Preferences DataStore 存一切需要重启后还在的东西。
 
-There is no database. Persistent state is either files on disk (the downloads) or a
-Preferences DataStore (settings, reading progress, tokens), and the only queries ever
-made are single-key lookups — a table with a schema to migrate would earn nothing.
-Lists are paged explicitly rather than through Paging 3, because the API is offset-paged
-and an endless scroll would shift the window between requests and repeat entries.
+**没有数据库。** 持久状态要么是磁盘文件（下载），要么是 Preferences DataStore
+（设置、阅读进度、token），而所有查询都是单键查找——建一张需要迁移的表毫无收益。
+列表显式分页而不用 Paging 3：API 是 offset 分页，无限滚动会让窗口在请求之间漂移并产生重复条目。
 
-### Loading states are skeletons, and they are late on purpose
+### 加载态是骨架，而且故意迟到
 
-The gallery grid and the gallery detail screen both answer a pending request with
-placeholder shapes rather than a centred spinner. A spinner sits in the middle of
-nothing, says "working" without saying *what* is coming, and then has the real content
-lay itself out around it — which is a visible reflow at the moment it disappears.
-Placeholders that already sit where the content will go make that arrival a replacement.
+网格与详情页对待等待中的请求用占位形状，而不是居中转圈。转圈待在空无一物中间，
+说了「在忙」却没说**在忙什么**，然后真正的内容绕着它排版——消失那一刻就是一次可见的重排。
+占位块本来就坐在内容将要去的位置，内容到达就成了替换而不是挪动。
 
-**They appear only after 200 ms.** A skeleton drawn immediately is visible on every
-fast load and gone a frame later, which is a flash of grey more distracting than the
-emptiness it covered. `SKELETON_DELAY_MS` therefore keeps it out of the way whenever the
-data beats it, so a fast load behaves exactly as it did before skeletons existed. One
-constant, shared by both screens: a skeleton that arrives after 200 ms on one screen and
-300 ms on the other reads as two apps rather than one that is loading.
+**只在 200 ms 之后出现。** 立刻画的骨架在每次快速加载里都会闪一下再消失，
+比它盖住的空白更烦人。`SKELETON_DELAY_MS` 让数据跑赢时它根本不出现。
 
-**No shimmer.** A light sweeping across the blocks is continuous motion competing with
-whatever is actually animating (on the detail screen, the cover growing out of the
-tapped card), and on a load that takes several seconds it becomes the thing the eye
-settles on.
+**不做流光。** 扫过方块的高光是持续运动，会和真正在动的东西抢注意力
+（详情页是封面从被点的卡片长出来），而在长达数秒的加载里，它就变成眼睛唯一盯着的东西。
 
-#### The skeleton shares the grid, rather than replacing it
+#### 骨架复用网格，而不是替换它
 
-The first version drew its own `LazyVerticalGrid` and the screens selected between it
-and the real grid with a `when` branch. Those are two different grid instances, so the
-swap destroyed one and built the other — and a freshly built lazy grid measures at
-nothing for its first frame. The whole page slid upward and dropped back into place at
-the exact moment the data arrived, which is the jump the skeleton existed to prevent.
+第一版让骨架自己画一个 `LazyVerticalGrid`，界面在它和真网格之间用 `when` 二选一。
+那是两个不同的网格实例，交换时销毁一个、新建一个——而新建的懒加载网格首帧测量为零，
+整页会先上移再落回原处，正好是骨架想避免的那种跳动。
 
-`gallerySkeletonItems()` is therefore a `LazyGridScope` extension, contributed to the
-*same* grid the cards go in. Only the cells change, so the scroll position, the
-measurements and the padding all survive the swap untouched.
+所以 `gallerySkeletonItems()` 是一个 `LazyGridScope` 扩展，加进**同一个**网格。
+只有格子变了，滚动位置、测量和边距全部原样保留。
 
-The cell is shaped by the caller's geometry, not by a guess: it reuses `aspectRatio`
-with `Gallery.heightToWidthRatio`'s own fallback (1.4) and reproduces the card's 6 dp
-gap, 2 dp side padding and two-line title. A cell taller or shorter than a card would
-shift every row below it at the swap.
+#### 首次加载与翻页共用一套
 
-#### Both a first load and a page jump
+翻页过去会保留上一页的网格，理由是「塌成转圈会丢掉布局」。这个理由经不起屏幕检验：
+旧卡片仍然可点，等待中的一次点击会打开分页器早已离开的那一页，而且屏幕上没有任何东西
+说明新页面正在路上。
 
-A page jump used to keep the previous page's grid on screen while the request was in
-flight, on the grounds that collapsing to a spinner threw the layout away. That reasoning
-did not survive contact with what it actually looked like: the old cards stayed
-interactive, so a tap during the wait opened a gallery from a page the pager had already
-left, and nothing on screen said a new page was coming.
+现在 `isPageLoading` 与 `isLoading` 驱动同一个骨架。列表本身仍只在新页到达时替换——
+清空它会让网格空掉一段时间，也没有东西给滚动容器测量。
 
-`isPageLoading` and `isLoading` now drive the same skeleton. The list itself is still
-replaced only when the new page arrives — clearing it would empty the grid for the
-duration and leave nothing for the scroll container to measure against.
+#### 这个分支必须排在空状态之前
 
-#### The branch has to come before the empty state
+骨架在 `when` 里，其它分支是错误页和两个空状态。`(isLoading && galleries.isEmpty()) || isPageLoading`
+必须是**第一个**分支：请求在飞时没有作品，于是它会命中 `galleries.isEmpty()`，
+在还在跑的请求上显示「没有作品 — 刷新」。那句话是建议，而「放宽筛选」在答案还在路上时是谎言。
 
-The skeleton lives in a `when` whose other branches are the error view and the two
-empty views. `(isLoading && galleries.isEmpty()) || isPageLoading` therefore has to be
-the *first* branch: a request in flight has no galleries, so it matched
-`galleries.isEmpty()` and the screen showed "No galleries — refresh" over a request
-that was still running. That message is advice, and "widen the filter" is a lie while
-the answer is on its way.
+筛选变更同一个形状的另一端：`applyFilter` 清空列表再重新加载第 1 页，于是 `loadPage`
+把它读成首次加载而不是翻页——出现的是骨架而非分页器上的转圈。清空**不是**骨架出现的原因
+（`galleries.isEmpty()` 两种情况下都为真，分支照样命中），它决定的是失败路径：
+错误分支以 `galleries.isEmpty()` 为条件，若保留旧卡片，加载失败就只剩一条横幅压在
+一组已经不回答该问题的网格上。
 
-A filter change was the same bug from the other end: `applyFilter` cleared the list
-before reloading it, so by the time `loadPage` asked whether this was a first load the
-answer was always "no" — it reported a page jump, the pager spun, and the grid stayed
-empty. It no longer clears the list; the flags decide, and the skeleton follows.
+### 共享封面转场
 
-### Shared cover transition
+Navigation Compose 没有跨目的地的 `SharedTransitionLayout` 桥，而详情页会先后从两处
+渲染封面（加载中的骨架、真实内容）。两个封面因此共观察 `NavHost` 之外的
+`SharedGalleryTransition` 里的单个 `Animatable`。
 
-Navigation Compose exposes no cross-destination `SharedTransitionLayout` bridge, and
-the detail screen renders its cover from two places in succession (a loading skeleton
-while the payload is in flight, then the real detail content). Both covers therefore
-observe a single `Animatable` held outside `NavHost` in `SharedGalleryTransition`.
+- **展开。** 点击卡片时记录根坐标（`originBounds`）、封面源与标题，然后启动 320 ms 展开
+  （`SharedMotion.EXPAND`）。`HeroCover` 从 `originBounds` 插值到详情页的封面框，
+  圆角从 `12.dp` 缓动到 `0.dp`，并在 `progress` 的前段 `0f -> 0.2f`（`EXPAND_FADE_END`）
+  淡入，让离场没有第 0 帧的突跳。
+- **返回。** `DetailRoute` 在屏幕上有匹配封面时用 `BackHandler` 拦截系统返回，
+  启动 `startCollapse()`（`SharedMotion.COLLAPSE`，280 ms）并弹出返回栈。
+  `DetailTransitions.sharedPopExit()` 用 220 ms 把详情页其余部分淡出，
+  让下面的网格在封面落回之前就可见。
+- **根覆盖层与分页栏遮挡。** 返回动画跑在 `NavHost` 之上的 `SharedGalleryReturnOverlay`，
+  而不是 `DetailRoute` 内——否则缩小中的封面会随退出屏幕一起淡出，并被详情滚动容器裁掉。
+  它从 `targetBounds`（封面当前屏幕坐标，保留滚动偏移）出发，在最后 `0.2f -> 0f`
+  （`COLLAPSE_FADE_START`）淡出，落到卡片与其页数角标上。覆盖层用 `PathOperation.Difference`
+  挖掉 `PageBar` 的胶囊（`pageBarBounds`），使藏在浮动分页栏后面的卡片在返回时从它下面穿过去而不闪。
+- **兜底。** 深链、相关作品跳转、无封面的错误态、以及封面已被滚出屏幕的详情页，都退回普通淡入淡出。
 
-- **Expand.** Tapping a grid card records its root bounds (`originBounds`), cover
-  source and title before navigating, and starts a 320 ms expand (`SharedMotion.EXPAND`).
-  `HeroCover` interpolates from `originBounds` to the detail cover box, eases its
-  corner radius from `12.dp` to `0.dp`, and fades in over the first `0f -> 0.2f` of
-  `progress` (`EXPAND_FADE_END`) so lift-off from the card has no abrupt frame-0 pop.
-- **Return.** `DetailRoute` intercepts system back via `BackHandler` whenever a
-  matching cover is visible on screen, starts `startCollapse()` (`SharedMotion.COLLAPSE`,
-  280 ms) and pops the back stack. `DetailTransitions.sharedPopExit()` fades the rest of
-  the detail screen out over 220 ms so the grid underneath is visible before the cover
-  lands.
-- **Root overlay and page-bar occlusion.** The return animation runs in
-  `SharedGalleryReturnOverlay` above `NavHost` rather than inside `DetailRoute` —
-  otherwise the shrinking cover would fade out with the exiting screen and be clipped by
-  the detail scroll container. It starts from `targetBounds` (the cover's live
-  on-screen bounds, preserving scroll offset) and fades out over the final `0.2f -> 0f`
-  (`COLLAPSE_FADE_START`) as it settles onto the card and its page-count badge. The
-  overlay clips out `PageBar`'s capsule (`pageBarBounds`, `PathOperation.Difference`),
-  so cards sitting behind the floating page bar return underneath it without flashing.
-- **Fallback.** Deep links, related-gallery navigation, error states without a cover,
-  and detail screens scrolled completely past the cover fall back to the plain fade.
+### release 会压缩
 
-### Release builds are minified
+`release` 跑 R8 并压缩资源：约 2 MB，未压缩约 22 MB。这比体积更重要——它才是
+「删掉一个依赖就真的少几个字节」的原因。`proguard-rules.pro` 带上了反射路径需要的 keep
+（Retrofit 接口、`@Serializable` 伴生对象、WorkManager worker、Turnstile 桥暴露给页面的
+`@JavascriptInterface` 方法）。
 
-`release` runs R8 with resource shrinking: the APK is ~2 MB against ~22 MB unshrunk.
-That matters for more than size — it is what lets a removed dependency actually leave
-the package. `proguard-rules.pro` carries the keeps the reflective paths need
-(Retrofit's interfaces, `@Serializable` companions, WorkManager's workers, and the
-`@JavascriptInterface` methods the Turnstile bridge exposes to the page).
-
-`testOptions.unitTests.isReturnDefaultValues` is on so a unit test touching a class
-that logs does not fail on an unmocked `android.util.Log`.
+`testOptions.unitTests.isReturnDefaultValues` 开着，好让碰到日志调的纯逻辑测试
+不会因为未 mock 的 `android.util.Log` 而失败。
 
 ---
 
-## Localisation
+## 本地化 🌏
 
-The interface is translated into English and Chinese, switchable inside Settings →
-Personalization → Language. It does not follow the system locale: this is a content
-browsing app whose users routinely read in a language other than the one their phone is
-set to, and having the app change under them after a system update would be worse than
-one extra toggle.
+界面有中英两份，在 设置 → 个性化 → 语言 里切换。**不跟随系统语言**：
+这是个内容浏览应用，用户常常用与手机不同的语言阅读，系统更新后界面自己变了
+比多一个开关更糟。
 
-**API content is never translated.** A gallery's title, its tags and its comments are
-shown exactly as the uploader wrote them — a machine translation of an untranslated
-doujinshi title would be actively misleading.
+**API 内容永不翻译。** 作品的标题、标签、评论照上传者写的原样显示——
+把未翻译的同人志标题机翻一遍是主动误导。
 
-The implementation overrides two composition locals:
+实现上覆盖了两个 composition local：
 
-- `LocalConfiguration`, so `Locale`-aware code sees the chosen language.
-- `LocalResources`, which is what `stringResource()` actually reads in current Compose
-  versions.
+- `LocalConfiguration`，让 `Locale` 感知的代码看到选定语言。
+- `LocalResources`，当前 Compose 版本里 `stringResource()` 真正读的东西。
 
-`LocalContext` is deliberately **not** overridden. Swapping in a
-`createConfigurationContext()` result does fix the strings, but that context has no
-`Activity` behind it, and every `hiltViewModel()` in the app then throws
-`Expected an activity context for creating a HiltViewModelFactory`. The activity context
-stays, and only the resources are swapped.
+`LocalContext` 刻意**不**覆盖。换入 `createConfigurationContext()` 的结果确实能修好字符串，
+但那个 context 背后没有 `Activity`，于是应用里每个 `hiltViewModel()` 都会抛
+`Expected an activity context for creating a HiltViewModelFactory`。activity context 留着，
+只换资源。
 
-All 305 user-facing strings live in `values/strings.xml` with a full translation in
-`values-zh/strings.xml` — 305 in each, so the two files carry identical key sets.
-(Lint enforces this: a key added to one and not the other is a build error, which is
-how the count stayed honest enough to check.)
+全部 324 条面向用户的字符串都在 `values/strings.xml`，`values-zh/strings.xml` 是完整翻译——
+两边各 324 条，键集相同。（Lint 强制：只加一边是构建错误，这也是这个数字能一直对得上的原因。）
 
 ---
 
-## Feed filtering
+## 信息流筛选 🎛️
 
-Four groups, each optional, composed into a single `/search` query:
+四组，各自可选，合成一个 `/search` 查询：
 
-| Group | Query term | Notes |
+| 组 | 查询词 | 说明 |
 | --- | --- | --- |
-| Language | `language:chinese` | One language or none |
-| Pages | `pages:>10`, `pages:20`, `pages:>=20 pages:<=50` | The range is two terms, since the syntax has no range form |
-| Upload age | `uploaded:<3d` | See the caveat below |
-| Sort | *(separate `sort` parameter)* | Newest / Today / This week / This month / All time |
+| 语言 | `language:chinese` | 一种语言或没有 |
+| 页数 | `pages:>10`、`pages:20`、`pages:>=20 pages:<=50` | 区间是两个词，语法没有区间写法 |
+| 上传时间 | `uploaded:<3d` | 见下面的坑 |
+| 排序 | *（单独的 `sort` 参数）* | 最新 / 今日 / 本周 / 本月 / 全部时间 |
 
-#### The sort is a search, too
+#### 排序也得走搜索
 
-`GET /api/v2/galleries` **ignores `sort` entirely.** Sending
-`?sort=popular-today` gets back the same id-descending list as sending nothing at all —
-verified against the live API, and against `/search`, which ranks the identical values
-by favourites. A feed whose only filter was "popular today" therefore came back
-newest-first, which is a control that does nothing.
+`GET /api/v2/galleries` **完全无视 `sort`**。发 `?sort=popular-today` 回来的
+是和什么都不发一样的 id 降序——对着线上 API 验证过，也对着 `/search` 验证过：
+后者把同样的取值按收藏数排序。所以「只筛选了热门今日」的信息流回来是最新优先，
+一个点了没反应的控件。
 
-So the sort decides the endpoint, not just a parameter. `date` keeps the plain listing
-(that is what it returns anyway, and it is the cheaper route); anything else goes
-through `/search`, which is what an unfiltered search *is*. `/search` rejects a blank
-`query` with a 400, so a sort with nothing else in it sends a term that excludes a
-language which cannot exist — `-language:"zz-no-such-language"` — and matches
-everything. Verified live: `total` comes back at the server's 500-result cap, ordered by
-favourites.
+于是漏斗的词决定端点。`/galleries` 只收 `page` 和 `per_page`，没有 `query`，
+而且它收的 `sort` 是被忽略的——所以只有在**什么都没设**时才问它。
+其它任何情况都走 `/search`，那是唯一同时接受词与顺序、且两者都认的端点。
+`/search` 拒绝空 `query`（400），所以只有排序的筛选会发一个排除不可能存在的语言的词——
+`-language:"zz-no-such-language"`——从而匹配一切。
 
-With no terms set and `date`, the app asks `/galleries` instead, which is the plain listing.
+#### 这个分支曾经跟着 sort 走，于是把筛选丢了
 
-### The search screen inherits the feed's filter
+它读的是 `if (sort == date) → /galleries`，看起来免费，因为那个端点**就是**最新优先。
+并不免费：列表端点没地方放查询，于是「中文、10 页以上、近 3 天、最新优先」离开设备时
+是一个裸的 `/galleries?page=1`，四项漏斗里三项没生效。热门排序不受影响——它们本来就
+走 `/search` 并带着词——这恰恰就是当时的报告：最新忽略筛选，今日/本周/本月/全部时间不忽略。
+改成按 `filter.isDefault` 分支就是全部修复；`FeedEndpointRoutingTest` 钉住它。
 
-Searching does not start from nothing: the search screen reads the filter Home is
-saved with and applies it to what you type. One panel, one `FeedFilter`, two screens.
+#### 两个端点的分页不一样
 
-**Why inherited rather than a second filter.** A feed narrowed to Chinese, and a search
-from it that quietly widened to every language, is the same screen contradicting
-itself — the user set that filter a moment ago and would read the mixed results as a
-broken search. The funnel on the search screen is the *same* `FeedFilterSheet` Home
-defines, showing the same four groups, so the two cannot drift apart in wording or
-behaviour. `FeedFilterPreferences` is the single owner; the search screen subscribes
-rather than keeping a copy of its own.
+`/galleries` 一次最多 100 条，信息流要 60；`/search` **无视 `per_page`**，
+不管要多少都给 25（线上验证：`per_page=60` 回来 25 条）。所以带筛选的信息流页数更多、
+每页更少。分页栏读的是当次响应里的 `num_pages`，两个端点因此不会互相矛盾——只是密度不同。
 
-**Typed text wins.** The panel's terms are ANDed onto whatever is in the box, but a
-field the user typed by hand is never also contributed by the panel. `language:english`
-typed into the box plus “Chinese” chosen in the panel would otherwise be sent as
-`language:chinese language:english`, which the server reads as an AND of two mutually
-exclusive facts — an empty result, with nothing on screen to explain it. `QueryComposer`
-drops the panel's **whole group** instead, not the individual token: a page range
-compiles to two terms (`pages:>=20 pages:<=50`) that are meant to coexist, and
-dropping one of the pair would silently turn a range into a one-sided bound. A negated
-term does not count as claiming its field either — `-language:english` excludes a
-language rather than choosing one, so “Chinese, and not English” stays expressible.
+### 搜索继承首页的筛选
 
-**Editing here does not change Home.** The panel is inherited, not owned. A search for
-one narrow thing is not a request to narrow the whole feed from now on, so `applyFilter`
-on this screen updates the search in progress and never writes to
-`FeedFilterPreferences`. Leaving the screen discards the edit with the view model.
+搜索不是从零开始：搜索页读取首页保存的筛选，并应用到你输入的内容上。一个面板，
+一个 `FeedFilter`，两个屏幕。
 
-**Sort follows the same rule.** With the funnel on, its panel *is* the sort control and
-the row of sort chips is not rendered — five options in the panel and five chips beside
-the field would be two controls on one value, disagreeing the moment either was touched.
-Turning the setting off brings the chips back and stops the inherited terms from being
-applied at all.
+**为什么是继承而不是再做一个筛选。** 缩到中文的信息流，以及一个从它出发却悄悄放宽到
+所有语言的搜索，是同一个屏幕在自相矛盾——用户刚设过那个筛选，会把混合的结果读成一个坏掉的搜索。
+搜索页上的漏斗**就是**首页定义的同一个 `FeedFilterSheet`，显示同样的四组，
+所以两者在措辞和行为上无法漂移。`FeedFilterPreferences` 是唯一所有者，搜索页订阅而不自留副本。
 
-**One setting, two effects that cannot disagree.** Settings → Personalization → “Filter
-in search”, on by default, decides both whether the funnel button appears and whether
-the conditions are sent. A hidden button over results that were filtered anyway would
-leave no way to see or undo the narrowing.
+**打字的文本优先。** 面板的词会 AND 到框里的内容上，但用户手打的字段绝不再由面板贡献。
+`language:english` 配上面板里的「中文」会发成 `language:chinese language:english`，
+服务器把它读成两个互斥事实的 AND——空结果，且屏幕上没有任何解释。`QueryComposer`
+丢弃的是面板的**整组**，不是单个 token：页数区间编译成两个词（`pages:>=20 pages:<=50`），
+丢一个就把区间悄悄变成单边。取反的词不算认领字段——`-language:english` 是排除一种语言
+而不是选择一种，所以「中文，且不要英文」仍然表达得出来。
 
-### The `uploaded:` parameter is unreliable, and the options reflect that
+**在这里编辑不改首页。** 面板是继承来的，不是拥有的。为一个窄目的做的搜索，
+不是「从此收窄整个信息流」的请求，所以这个屏幕上的 `applyFilter` 只更新进行中的搜索，
+从不写 `FeedFilterPreferences`。离开屏幕，改动随 view model 一起丢弃。
 
-The API documentation advertises `uploaded:<7d` and `uploaded:>1m`, but the server
-mishandles an amount of `1`: `uploaded:<1d`, `<1w` and `<1m` all return an empty result
-even when the site clearly has galleries from the past day, while `<2d`, `<3d`, `<2m`
-and `<3m` return data. Verified against the live API both signed in and anonymously —
-the empty answers were identical either way, so it is the parameter being mishandled
-rather than a permission difference.
+**排序遵循同一条规则。** 漏斗开着时，它的面板**就是**排序控件，那排排序 chip 不渲染——
+五个选项在面板里、五个 chip 在框旁边，就是同一取值上的两个控件，碰了任一个另一个立刻在说谎。
+关掉设置带回 chip，并完全停止应用继承的词。
 
-An option that always yields "no matches" is worse than not offering it, so the
-`1`-valued rungs were dropped rather than shipped broken. The three offered are:
+### `uploaded:` 参数不可靠，选项如实反映
+
+API 文档声称支持 `uploaded:<7d` 和 `uploaded:>1m`，但服务器对数量 `1` 处理有误：
+`uploaded:<1d`、`<1w`、`<1m` 全返回空，即使站点显然有过去一天的画廊，而 `<2d`、`<3d`、
+`<2m`、`<3m` 都有数据。登录与匿名都验证过，空答案完全一致——所以是参数被处理错了，
+不是权限差异。
+
+永远给出「无匹配」的选项比不提供更糟，所以 `1` 那三档被去掉而不是带着 bug 发布。
+提供的三档是：
 
 ```
-Past 3 days    uploaded:<3d
-Past 3 months  uploaded:<3m
-Past 6 months  uploaded:<6m
+过去 3 天    uploaded:<3d
+过去 3 个月  uploaded:<3m
+过去 6 个月  uploaded:<6m
 ```
 
-"Any time" is the absence of a filter, not a fourth option.
+「任何时间」是没有筛选，不是第四个选项。
 
 ---
 
-## API constraints this client respects
+## 这个客户端遵守的 API 约束 ⏱️
 
-The v2 API meters each endpoint separately, and the anonymous budgets are small enough
-that an ordinary screen can exhaust one without noticing. Two behaviours are
-load-bearing:
+v2 API 对每个端点单独计量，匿名额度小到普通一屏就能在没注意时耗尽。两个行为是承重的：
 
-- **Per-endpoint budgets** (`RateLimitRegistry`). A table of per-route allowances —
-  `/search` is 10/min anonymously, `/galleries/popular` is 8/min, registration is
-  3/hour. Budgets roughly double once a user token is present.
-- **Retry with backoff** (`RetryBackoffInterceptor`). `429`s are retried after the delay
-  the server asked for via `Retry-After`; `5xx` and dropped connections back off
-  exponentially with jitter. Only idempotent methods are retried — replaying a `POST`
-  could post a comment twice.
+- **按端点的额度**（`RateLimitRegistry`）。按路由的额度表——`/search` 匿名 10/分，
+  `/galleries/popular` 8/分，注册 3/小时。带用户 token 时额度大约翻倍。
+- **退避重试**（`RetryBackoffInterceptor`）。`429` 按服务器给的 `Retry-After` 重试；
+  `5xx` 与断连用带抖动的指数退避。只重试幂等方法——重放 `POST` 可能发两条评论。
 
-### The client does not sit on an exhausted budget
+### 客户端不会干等一个耗尽的额度
 
-`RateLimitInterceptor` waits for a slot only when the wait fits inside its eight-second
-ceiling. A budget that has run dry reports a slot close to a whole window away — tens of
-seconds — so in practice the request is released at once and the server decides.
+`RateLimitInterceptor` 只在等待能塞进它 8 秒上限时才等。耗尽的额度报出的空位接近一整个窗口——
+几十秒——所以实际上请求会被立刻释放，由服务器裁决。
 
-That is deliberate, and it is the opposite of what "rate limiting" usually implies.
-Most traffic here goes through a proxy, and a proxy that drops mid-session is the
-ordinary failure. Holding a request for eight seconds to buy a slightly slower burst is
-a bad bargain when the more likely outcome is that the connection fails anyway: the user
-waits *and* gets an error. Sending immediately surfaces the real result sooner, and
-`RetryBackoffInterceptor` handles whatever comes back.
+这是刻意的，而且与「限流」通常的含义相反。这里大部分流量走代理，代理中途掉线是常态故障。
+为了稍微慢一点的突发而扣住一个请求 8 秒是不划算的买卖，因为更可能的结果是连接照样失败：
+用户等了，**还**是拿到了错误。立刻发出能更早暴露真实结果，`RetryBackoffInterceptor` 处理回音。
 
-The interceptor still smooths the cases it can absorb entirely — a burst of taps against
-a budget with room left never reaches the server as a burst — and it is what feeds the
-`RateLimitSnapshot` the UI reads. It simply declines to make a user wait for a wait it
-cannot see through.
+它仍然会吸收完全能吸收的情况——额度还有余量时的一串点击不会作为突发到达服务器——
+并且它是 UI 读的 `RateLimitSnapshot` 的来源。它只是拒绝让用户为一次它看不穿的等待而等待。
 
-Other invariants:
+其它不变量：
 
-- Image and thumbnail hosts are read from `GET /api/v2/config` at runtime
-  (`ImageUrlBuilder`); no CDN hostname is hard-coded.
-- A descriptive `User-Agent` is sent on every request, as the API asks.
-- Gallery list items carry only `tag_ids` in general, but the *detail* payload returns
-  full tag objects — which is why the detail screen needs no second request.
+- 图片与缩略图主机从 `GET /api/v2/config` 运行时读取（`ImageUrlBuilder`），不硬编码 CDN 主机名。
+- 每个请求都带描述性的 `User-Agent`，这是 API 要求的。
+- 列表项一般只带 `tag_ids`，但**详情**载荷返回完整标签对象——所以详情页不需要第二次请求。
 
 ---
 
-## Downloads
+## 下载 📥
 
-Pages are fetched individually rather than as an archive, so a partial download resumes
-at page granularity and a saved gallery is readable with no network at all.
+页面逐张抓取而不是整包下载，所以部分下载能按页续传，已保存的作品完全断网可读。
 
-- **One worker per gallery**, not one per page. WorkManager schedules its own
-  concurrency, and a page-per-request arrangement turns a 180-page gallery into a burst
-  the CDN reads as scraping.
-- **Two layers of throttling**: a semaphore bounds requests in flight, a token bucket
-  bounds the rate. The semaphore alone still lets a fast connection issue ten requests a
-  second.
-- **Connectivity is checked explicitly** before queueing and again before fetching,
-  because Android's network constraints only report that an interface is up — a device
-  behind a proxy that has stopped running satisfies them while every request fails.
-- **The worker writes metadata before it fetches any page**, so a run interrupted
-  mid-transfer leaves a folder the downloads screen can describe, resume or delete
-  rather than an invisible one.
+- **每个作品一个 worker**，不是每页一个。WorkManager 自己调度并发，一页一请求会把
+  180 页的作品变成 CDN 眼里的爬取。
+- **两层节流**：信号量限制在飞请求数，令牌桶限制速率。只有信号量的话，快连接仍然一秒发十个请求。
+- **显式检查连通性**，入队前一次、抓取前再一次，因为 Android 的网络约束只报告「接口是通的」——
+  代理已经停掉的设备满足约束，而每个请求都失败。
+- **worker 在抓任何页之前先写元数据**，所以中断的运行留下一个下载页能描述、续传或删除的文件夹，
+  而不是一个看不见的文件夹。
 
-  The writer is the worker, not the call that queues it, and that gap is worth being
-  precise about because it is the one place this ordering does not protect anything.
-  `download()` only probes, checks the quota and enqueues; nothing touches the disk.
-  The folder is born inside `writeMeta`, several awaits into `doWork`. So between the
-  tap and that write there is no folder, no metadata, and no pages:
+  写入的是 worker，不是入队的调用，这个间隙值得说清，因为它是这层顺序唯一没保护到的地方。
+  `download()` 只探测、查配额、入队；不碰磁盘。文件夹在 `writeMeta` 里诞生，
+  已是 `doWork` 深处好几 await 之后。所以从点击到那次写入之间没有文件夹、没有元数据、没有页：
 
-  | Stage | Disk | Why it can take time |
+  | 阶段 | 磁盘 | 为什么可能久 |
   | --- | --- | --- |
-  | Queued, constraint unmet | empty | WorkManager waits for a system broadcast; **no upper bound** |
-  | Worker running, probing | empty | short timeout, seconds at most |
-  | Worker running, fetching the detail | empty | the shared client allows 30s per attempt |
-  | `writeMeta` runs | folder appears | — |
+  | 已入队，约束未满足 | 空 | WorkManager 等系统广播；**无上界** |
+  | worker 在跑，探测中 | 空 | 短超时，最多几秒 |
+  | worker 在跑，取详情 | 空 | 共享客户端每次尝试 30s |
+  | `writeMeta` 执行 | 文件夹出现 | — |
 
-  The first row is the long one. A download queued in a tunnel, on a plane, or with
-  Wi-Fi off sits in `ENQUEUED` until the platform says the network is back — minutes or
-  hours, and nothing here can shorten it. The third row is bounded but still seconds,
-  and only reachable when the route *works*: an unreachable server fails the probe
-  first and takes the `ensureDescribable` path instead.
+  第一行是长的那行。隧道里、飞机上、关了 Wi-Fi 排队的下载会停在 `ENQUEUED`，
+  直到平台说网络回来了——几分钟或几小时，这里没法缩短。第三行有界但仍要几秒，
+  且只有路由**可用**时才到得了：不可达的服务器先让探测失败，走 `ensureDescribable` 那条路。
 
-  Nothing is lost in that window. The card is drawn from WorkManager, not from the
-  folders — a queued coordinator is found by its per-gallery tag before it has
-  published any progress — so the tap is acknowledged immediately with an
-  indeterminate ring and a `Gallery {id}` placeholder title. The empty folder, when
-  there is one, is skipped by the snapshot rather than drawn as a ghost entry, and the
-  queued work survives the process being killed, so the card comes back on the next
-  launch.
+  这个间隙里什么都没丢。卡片是 WorkManager 画的，不是文件夹画的——排队中的协调者在发布任何进度之前
+  就能按每作品的 tag 找到——所以点击立刻得到不确定态圆环和 `Gallery {id}` 占位标题。
+  空的文件夹（如果有）会被快照跳过而不是画成幽灵条目，排队的 work 也能扛过进程被杀，
+  下次启动卡片会回来。
 
-  What the gap does cost is feedback during it. `Started` is raised at the tap and the
-  outcome may not arrive for hours, so a download queued behind an unmet constraint is
-  announced once and then silent until it either begins or gives up.
-- **Progress is published by the worker**, not measured by the UI. The downloads screen
-  used to walk the gallery folder twice a second per running download to count pages;
-  the worker already knows that number and now reports it through `setProgress`.
-- **Resuming replaces the request.** A download that stopped may still be registered
-  with WorkManager in a state that will never run again; tapping play on such a card
-  passes `restart = true`, which cancels the stale request before queueing a new one.
-  Without it, `ExistingWorkPolicy.KEEP` silently ignores the tap.
+  这个间隙真正的代价是期间的反馈。`Started` 在点击时升起，结果可能几小时后才到，
+  所以排在未满足约束后面的下载被播报一次后就沉默，直到它开始或放弃。
+- **进度由 worker 发布**，不由 UI 测量。下载页过去对每个运行中的下载每秒走两遍作品文件夹来数页数；
+  worker 本来就知道那个数，现在通过 `setProgress` 报告。
+- **续传会替换请求**。停掉的下载可能仍以再也不会运行的状态注册在 WorkManager 里；
+  在这种卡片上点播放会传 `restart = true`，先取消陈旧请求再入队新的。
+  没有它，`ExistingWorkPolicy.KEEP` 会静默吞掉那次点击。
 
-Storage layout is `getExternalFilesDir("manga")/{galleryId}/`, and the first page
-doubles as the cover — which is what makes the downloads screen work with the radio off.
+存储布局是 `getExternalFilesDir("manga")/{galleryId}/`，第一页兼作封面——
+这也是下载页关掉电台也能工作的原因。
 
-### Refresh
+### 下拉刷新
 
-Home, Favourites and Downloads all take a pull-to-refresh, through one shared
-`PullToRefresh` wrapper rather than three call sites that could drift apart.
+首页、收藏、下载都支持下拉刷新，走同一个 `PullToRefresh` 包装而不是三处可能各自漂移的调用点。
 
-It wraps the skeleton as well as the grid. The skeleton's `LazyVerticalGrid` stays
-scrollable — sixty cells is a full page, so there is genuinely something to scroll to —
-and the drag bubbles to the wrapper once the list is at the top, which is what keeps a
-load that looks stuck recoverable without waiting it out.
+它把骨架和网格一起包住。骨架的 `LazyVerticalGrid` 保持可滚动——六十个格就是一整页，
+确实有东西可滚——拖动在列表到顶后冒泡给包装，这才让一个看起来卡住的加载无需等它自己结束就能重试。
 
-#### The wrapper clips, and has to
+#### 包装必须裁剪
 
-`PullToRefreshBox` parks its indicator by translating it a full container height
-*upwards* — `distanceFraction` is 0 until a drag starts, so
-`translationY = -containerHeight` — and relies on its own bounds to cut it off. A plain
-`Box` does not clip. Every list here reserves a couple of hundred pixels of
-`contentPadding.top` for the floating buttons, so that "outside the box" is visible
-space: a stray spinner ring hung in the gap above the first card, on Home and on
-Favourites. `clipToBounds()` is what makes the parking position actually hidden, and it
-changes nothing once a drag begins — the indicator then moves down into the box.
+`PullToRefreshBox` 把指示器停在向上平移一整个容器高度处——`distanceFraction` 在拖动开始前是 0，
+所以 `translationY = -containerHeight`——并靠自己的边界裁掉它。普通 `Box` 不裁剪。
+这里每个列表都给浮动按钮预留了顶部 `contentPadding` 的几百像素，于是「盒子外面」是可见空间：
+一个游离的转圈环挂在第一张卡片上方的空隙里，首页和收藏页都有。`clipToBounds()` 才让停放位置真的不可见，
+而拖动一开始它毫无影响——指示器那时往下移进盒子里。
 
-On Downloads it is the *only* way to re-read the folders on demand. The saved list used
-to keep a 30-second grace period, which meant leaving the tab and coming back minutes
-later paid for a full rescan — listing every directory, counting every page file,
-parsing every `.meta.json`. It is now held for the lifetime of the view model, and
-nothing rescans it on return, on a timer, or because the tab was re-selected.
-
-Everything this app writes to those folders still announces itself through the
-repository's change signal, so the only case left for a manual pull is a folder touched
-by something outside the app.
+在下载页上，这是按需重读文件夹的**唯一**方式。已保存列表过去保留 30 秒宽限期，
+意味着离开标签页几分钟再回来要付一次全量重扫——遍历每个目录、数每个页文件、解析每个 `.meta.json`。
+现在它随 view model 存活，返回时、定时、以及重新选中标签页都不再重扫。
+应用写进这些文件夹的一切仍然通过仓储的变更信号宣告自己，所以剩下需要手动下拉的唯一情况，
+是文件夹被应用之外的东西动过。
 
 ---
 
-## Reading progress
+## 阅读进度 🔖
 
-Which page each gallery was left on, in Preferences DataStore — one key per gallery,
-because the only query ever made is "the progress for *this* gallery". Capped at 100
-entries, oldest evicted first.
+每个作品读到第几页，存在 Preferences DataStore——每作品一个键，因为唯一会做的查询是
+「**这个**作品的进度」。上限 100 条，最旧的先淘汰。
 
-**Written once, when the reader closes**, not on every scroll. A write per page would
-mean a disk write every few hundred milliseconds for a value only read the next time
-the gallery is opened. `onCleared` runs after `viewModelScope` is cancelled, so the
-write is handed to the store's own process-wide scope — launching it in the view
-model's would drop it.
+**只在阅读器关闭时写一次**，不是每次滚动都写。每页一次写意味着几秒钟一次磁盘写入，
+只为下次打开时读一次的值。`onCleared` 在 `viewModelScope` 被取消之后运行，
+所以写入交给存储自己的进程级 scope——在 view model 的 scope 里启动会丢掉它。
 
-The rule deciding *what* is worth storing lives in a pure function, `pageToStore`:
+决定**什么**值得存的规则在纯函数 `pageToStore` 里：
 
-| Case | Stored |
+| 情况 | 存什么 |
 | --- | --- |
-| Gallery of 3 pages or fewer | the last page — opening it counts as finishing it |
-| Longer gallery, left on page 1–3 | nothing; an existing entry is left alone |
-| Longer gallery, page 4 onward | the actual page |
+| 3 页及以内的作品 | 最后一页——打开它就算读完了 |
+| 更长的作品，停在第 1–3 页 | 不存；已有条目保持原样 |
+| 更长的作品，第 4 页起 | 实际页码 |
 
-The second row is the point: opening a gallery and backing out is not reading it, and
-recording it would put an entry in the list — and in the storage count — for a gallery
-nobody has started. Falling back to page 1 is not a reason to forget where the reader
-had previously got to, so the old value survives.
+第二行才是重点：打开一个作品又退出来不算读过，记下来会为一个没人开始读的作品
+在列表和存储计数里留条记录。退回第 1 页不是忘记上次读到哪的理由，所以旧值存活。
 
-A gallery remembered as *finished* reopens at page 1. Its stored page is the last one,
-and honouring that literally would drop the reader at the end of a book it has already
-read with no way back but scrolling.
+记为**已读完**的作品从第 1 页重新打开。它的存储页是最后一页，照字面执行会把读者丢在
+一本已读之书的末尾，除了滚回去没有别的路。
 
 ---
 
-## Prefetching
+## 预取 🔮
 
-The reader warms the disk cache for a few pages ahead so scrolling does not wait on the
-network. The page itself still loads through the image loader; what this moves off the
-critical path is the download, not the decode.
+阅读器提前预热磁盘缓存中前面几页，让滚动不必等网络。页面本身仍走图片加载器；
+被移出关键路径的是下载，不是解码。
 
-**The target is disk, not memory.** The memory cache is capped at roughly 12 MB and one
-decoded page is about 8 MB, so a prefetch that wrote there would evict the page being
-read. The disk cache holds the compressed image instead — around 150 KB a page — and
-reads back in tens of milliseconds. The request therefore carries
-`memoryCachePolicy(DISABLED)` and its result is never observed: only the disk write
-matters.
+**目标是磁盘，不是内存。** 内存缓存上限约 12 MB，而一张解码后的页面约 8 MB，
+所以写进内存的预取会把正在读的那页挤出去。磁盘缓存存的是压缩图——
+每页约 150 KB——读回来只要几十毫秒。因此请求带 `memoryCachePolicy(DISABLED)`，
+其结果从不被观察：只有磁盘写入有意义。
 
-**Count, not a switch.** Settings offers `Off`, `1`, `2` or `3` pages ahead, stored as
-`prefetchPageCount` with `0` meaning off. There is no separate "Wi-Fi only" option: an
-earlier build had one, and with it enabled the reader would warm nothing on mobile data
-while the chips still read `3` — one setting describing a count and another silently
-overriding it. A reader who wants to spend no traffic on prefetching picks `Off`.
+**是数量，不是开关。** 设置里有 `关闭`、`1`、`2`、`3` 页，存为 `prefetchPageCount`，
+`0` 表示关闭。没有单独的「仅 Wi-Fi」选项：早期版本有一个，开着它时阅读器在移动数据下
+什么都不预热，而 chip 仍写着 `3`——一个设置描述数量，另一个偷偷覆盖它。
+想不花流量的读者选 `关闭`。
 
-**Only once scrolling has settled.** The index is a `snapshotFlow` debounced by 150 ms,
-so a fast drag crosses pages without starting and cancelling a batch per page.
-`collectLatest` then disposes the previous batch before starting the next, which is what
-keeps the queue from growing mid-scroll.
+**只在滚动停下后才做。** 索引是经 150 ms 防抖的 `snapshotFlow`，
+所以快速拖动跨页时不会为每页起一个批次又取消。`collectLatest` 随后在处理下一批前
+丢弃上一批，这才让队列在滚动中不增长。
 
-The index reaches that flow through `rememberUpdatedState`. Reading the `Int` parameter
-directly records no snapshot read — the parameter is read at the call site, in the
-parent — so the flow emitted its initial value once and never again, and only the pages
-ahead of wherever the reader opened were ever warmed. The `LaunchedEffect` is
-deliberately *not* keyed on the index: restarting it per page change would defeat the
-debounce.
+索引通过 `rememberUpdatedState` 到达那个 flow。直接读 `Int` 参数不会记录快照读取——
+参数是在调用点读的，在父级——所以 flow 只发射了初始值就再没动过，
+只有读者打开处前面那几页被预热过。故意**不**让 `LaunchedEffect` 以索引为键：
+每次翻页重启它会击败防抖。
 
-Downloaded pages are skipped. Reading them from disk is already faster than any fetch,
-and enqueueing one would only write a second copy of a file that is right there.
+已下载的页面会被跳过。从磁盘读本来就比任何抓取都快，入队只会为一个就在那里的文件再写一份副本。
 
 ---
 
-## Search
+## 搜索 🔍
 
-`/search` allows ten requests a minute anonymously, which an impatient typist would
-exhaust before finishing a word. So typing never sends anything: the field parses on
-every keystroke — highlighting and the inline error have to track what is in the box —
-but a request only happens when the keyboard's search action fires.
+`/search` 匿名每分钟只允许十次请求，一个没耐心的打字者会在打完一个词之前耗尽。
+所以打字从不发送任何东西：框在每次按键时解析——高亮和行内错误必须跟着框里的内容走——
+但请求只在键盘的搜索动作触发时发生。
 
-That has a consequence worth stating: the text in the field and the results below it
-are allowed to disagree. Everything the screen displays is decided from `activeQuery`
-(the query the visible results belong to), not from `query`, which is why the syntax
-hints do not vanish from under the user's eyes while they are halfway through writing
-their first query.
+这有个值得说清的后果：框里的文本和它下面的结果**允许**不一致。这个屏幕显示的一切都由
+`activeQuery`（可见结果所属的查询）决定，而不是 `query`，这就是为什么用户写第一个查询写到一半时
+框下那块内容不会在他们眼前消失。
 
-`activeQuery` is the query that was *sent*, with the inherited filter already folded
-in, so a second field holds the text as typed: `activeTypedQuery`. The two differ
-whenever the funnel contributes a term, and every comparison against the box — “is this
-still being edited”, “is this the same query as last time” — has to use the typed one.
-Comparing against the merged string reports “still editing” forever and re-spends a
-request on every submit.
+`activeQuery` 是**发出去**的查询，继承的筛选已经折进去了，所以还有第二个字段保存打字原文：
+`activeTypedQuery`。只要漏斗贡献了词，两者就不同，而每一次与框的比较——
+「是否仍在编辑」「是否和上次同一个查询」——都必须用打字那个。拿合并后的字符串去比
+会永远报告「仍在编辑」，并在每次提交时白花一次请求。
 
-The submit itself is signalled by a counter in the UI state rather than a boolean. A
-flag would have to be reset, and resetting it from the UI is the kind of two-way write
-that goes wrong the moment two submits land close together. A counter only ever moves
-forward, so "a search happened" arrives as an event.
+提交本身用 UI 状态里的计数器表示，而不是布尔值。标志位需要被重置，而从 UI 重置它
+在两次提交靠得很近时就会出错。计数器只往前走，所以「发生过一次搜索」作为事件到达。
 
-### The filter this screen searches under
+### 查询在哪里输入
 
-Covered in full under [Feed filtering](#the-search-screen-inherits-the-feeds-filter):
-the panel here is Home's, inherited rather than owned, and what you type is ANDed onto
-it with the typed text winning on any field both of them set.
+头部的查询控件是一个打开对话框的圆按钮，不是常驻文本框。收起时它和首页的圆按钮一致；
+打开时提供带 token 着色和联想的完整输入框。把手机宽度分给五个排序 chip 和一个文本框，
+谁都不够用——早期版本把 chip 挤到 27dp，标签被裁掉。
 
-### Where the query is typed
+对话框里打的一切都留在对话框里。确认之前什么都不进 view model，所以它后面的头部
+不会在写到一半时翻转成全宽编辑布局。
 
-The header's query control is a round button that opens a dialog, not a permanent text
-field. Collapsed it matches the round buttons on Home; open it offers the full field
-with token colouring and the syntax help. Sharing a phone width between five sort chips
-and a text field gives neither enough room — an earlier version squeezed the chips to
-27dp with their labels clipped.
+### 带着查询的路由不是空屏幕
 
-Everything typed in the dialog stays local to it. Nothing reaches the view model until
-it is confirmed, so the header behind it cannot flip into its full-width editing layout
-halfway through a word.
+点标签，或者在首页确认对话框，都会把这个目的地连查询一起推入。
+屏幕过去会为它组合出默认状态——空框、`hasSearched = false`——只在 `init` 协程里读路由，
+排在两次 DataStore 挂起之后。于是有两帧被组合并画成「什么都还没输入」：
+一个全宽空框、一行本该是结果位置的语法帮助、以及稍后要缩回去的头部。
+在 220ms 水平滑入中，那个空帧是最显眼的东西。
 
----
+三处改动去掉它：
 
-## The detail screen
+- `SavedStateHandle` 在**构造函数**里读，所以查询在第一帧组合之前就在状态里了。
+- `SearchUiState.seededFrom` 一次把文本放进三个槽（`query`、`activeTypedQuery`、`activeQuery`）
+  并置 `isLoading`，于是第一帧是网格骨架，头部已经是收起形态。空路由仍返回普通默认值。
+- `boxOpen` 由 `activeQuery.isEmpty()` 播种，聚焦效果跳过带查询的路由——
+  搜索是被请求来的，键盘不必为答案升起。
 
-A cover, the title, a metadata row, the tags grouped by kind, a page preview strip and
-a strip of related galleries — with the actions that are about *this* gallery stacked
-as round buttons in the corner.
+转场本身是 180ms 淡入而不是其它推入屏幕用的水平滑入：这是一组结果覆盖在信息流上，
+不是一个表单滑进来。
 
-### Copying the title
+### 查询框下的标签联想
 
-A long press on the title puts it on the clipboard, and a banner says so. What is
-copied is what is **on screen**: the title drawn depends on the language toggle, and a
-copy that handed back the other one would be a copy of something the user is not
-looking at.
+`POST /api/v2/tags/search`——读操作用 `POST`，因为请求带 body。
+`{query, type?, limit?}` 对着 30/分 的额度，是 `/search` 的三倍，这也是面板得以存在的原因。
+匹配是**前缀**而不是子串（`ack` 找不到 `jack` 那个画师），按使用量排序。
 
-Not a `SelectionContainer`: the title sits on a scrim over artwork, and selection
-handles plus a floating toolbar over the cover every time it is touched would be
-chrome for the one operation anyone performs on it.
+它画在**提示块里**，和语法示例用同一种 chip：第一行等宽的词，下面一行是类型与作品数。
+那一块的标题和形状从不变——只有内容变，而不需要服务器的示例是让位而不是消失。
+三件事把它压在额度内：
 
-### Multi-tag search from the detail screen
+- 两字符下限，在构造请求之前就判定；
+- 300ms 防抖，每次按键取消并重启；
+- 32 条内存缓存，所以在词里退格是免费的。
 
-A long press on any tag starts a selection; further long presses add or remove tags.
-Selected chips keep their kind's tint — that tint is what says *what kind of tag* it is
-— and gain a ring in the theme accent, so a selected chip is still readable as the tag
-it was. Clicking a tag still runs a single-tag search, so the long press is what
-distinguishes the two.
+请求在飞时，面板在共享的 `SKELETON_DELAY_MS` 之后画**占位 chip**，所以很快就到的联想一个占位都不显示。
+失败是静默的：联想面板是氛围性的，为限流弹一条横幅是应用为了讲自己而打断搜索。
 
-The search button appears above the stack for as long as anything is selected, and
-backing out collapses it: `selectedTagIds` being non-empty *is* the mode, so "a tag is
-chosen" and "the screen is picking tags" cannot disagree. Back is handled after the
-shared-element handler above it, so the gesture leaves the mode before it leaves the
-screen.
+`pages:`、`favorites:`、`uploaded:` 不认领联想——它们要数字。两个标题字段拿到自己的 chip，
+因为没有东西可补全的字段仍然是人可能想要的那个。选中一个会把**打出的词带进引号内**
+（`foot` → `title:"foot"`），丢掉它所在的命名空间，并把光标留在闭合引号里面。
 
-Searching joins the picked tags with spaces, which the server reads as an AND, ordered
-by kind so the query reads the way the tag list does. That is why picking a category
-together with a second category finds nothing — an AND of two exclusive facts is empty,
-the same reason [the filter composition](#the-search-screen-inherits-the-feeds-filter)
-is careful about not double-adding a field.
+没有任何插入会产出解析器拒绝的查询：`SuggestionQuery` 从解析后的 token 列表里读光标处的词，
+所以带空格的取值会整体替换。
 
-The query is a string on the destination, so the search screen needs no notion of "a
-set of tags" at all: the stack above the field already accepts any query.
+### 运行中的查询胶囊化
 
-### The action stack
+框一旦收起，查询就住在对话框里，隔一次点击——所以头部改为显示它：
+每个词一个胶囊，与漏斗和搜索按钮共享这一行，每个胶囊的 X 删除那个词并从第 1 页重跑。
 
-Top to bottom: the multi-tag search (when picking), Read, Favourite, Download — the
-more often a control is reached for, the lower it sits. Each enters by popping out of
-its own centre, 60 ms after the one above it, so the stack assembles instead of
-arriving as a block.
+胶囊按按钮的尺寸造——`CircleShape` 收尾、`RoundActionDefaults.ButtonSize` 作高度、
+`bodyMedium` 作字级——因为一个 26dp 的 chip 挨着 48dp 的圆，看起来像从什么东西上掉下来的角标。
 
-Two things about that are load-bearing and were both wrong at first.
+两条位置规则：
 
-**The column must not be wrapped in `if (detail != null)`.** `AnimatedVisibility` runs
-its entrance when `visible` goes false → true, but a child that is *first composed*
-already visible is simply there. Wrapping the column in the same condition that decides
-whether its buttons are visible meant the whole stack appeared in one frame, at the
-moment the payload landed, and none of the pops ran.
+- **并排，绝不叠行。** 第二行会花掉这个设计要省的垂直空间，所以那一行横向滚动而不是换行。
+- **从 `activeTypedQuery` 来，不是 `query`。** 胶囊描述的是产出当前内容的那次搜索，
+  而框允许装着别的东西。
+- **移除按 token 区间切，不按空白。** `tag:"big breasts"` 中间有空格，
+  按空白切会留下 `breasts"`。`QueryTerms.without` 从两半重建、用一个空格重接。
 
-**`AnimatedContent` inside a FAB has to have its size animation switched off.** It
-defaults to a non-null `SizeTransform`, so it animates its *measured* size towards the
-incoming content — and a `FloatingActionButton` is laid out from that size. Swapping a
-book glyph for a two-digit page number resized the button mid-transition, which shifted
-the whole stack sideways for the length of the animation, and shrank the visual scale
-change to the few pixels between two similar boxes so that the pop looked like it was
-not happening at all. The content is now measured in a fixed 56 dp slot and the
-`SizeTransform` is dropped (`clip = false`), so the box is constant and the scale is
-all that moves.
+清空的查询回到语法帮助而不是发一个空查询——`/search` 用 400 回应空查询。
 
 ---
 
-## Settings
+## 所有屏幕共用一套网格几何 🎯
 
-The Settings tab lists sections and nothing else. Each row pushes its own screen, which
-keeps the top level short enough to read at a glance; the alternative was one long
-scroll where the thing being looked for was always somewhere off the bottom.
+信息流、搜索、收藏、下载画的是同一个两列网格。`GalleryGridDefaults` 拥有它的四个数字，
+所以它们无法漂移——而漂移并非假想：搜索网格的卡片曾经和首页的不同高。
 
-All four sections are one composable switched on a `SettingsSectionKey`, not four
-files: they share the entire frame — heading, scroll behaviour, notices — and only the
-body differs.
+两个原因，都是同一个错误犯了两次：
 
-The list row for storage reads the **cap**, not the current usage. Usage belongs on the
-storage screen, next to the things that would free it. It also means the list costs one
-preference read to display: `StorageViewModel` reads only the limit in `init`, because
-walking the download tree and opening the progress store for numbers the list never
-shows would be work nobody asked for, every time the tab is opened. The storage section
-calls `measure()` itself.
+- 卡片按 `Gallery.heightToWidthRatio` 定盒子大小，于是**横向**缩略图
+  （`250x188`，`/search` 经常返回）把它的格子压到旁边格子一半高。
+  信息流只是看起来整齐，因为那天的最新列表恰好全是纵向。
+- 骨架自带 `1.4` 字面量，所以只要数据与猜测不符，占位块就和替换它的卡片不同尺寸。
 
-Deleting downloads clears the progress for each gallery it removes — the folder is
-gone, and an entry pointing at it would reopen a gallery the user never read on a page
-they never reached. Clearing progress on its own is a separate action that leaves every
-file in place, so the two are not duplicates of one another.
+现在 `COVER_RATIO` 是一个常量，被卡片、骨架和每个网格读取。`ContentScale.Crop`
+本来就知道如何把任意形状的封面居中放进盒子；盒子现在是每次都一样的那个。
 
-Personalization also carries **Filter in search** — whether a search inherits the feed's
-filter. It sits last in that section because it is the only row about a screen other
-than the reader, and it is what decides whether the funnel or the sort chips appear on
-the search screen. See [Feed filtering](#the-search-screen-inherits-the-feeds-filter).
+#### 状态栏被算了两次，不是卡片
 
----
+修好卡片比例还不够：搜索页第一行仍比信息流低 156px。那个屏幕把
+`statusBarInset + headerHeight` 预留为顶部内边距，而 `headerHeight` 是从一个自己就应用了
+`windowInsetsPadding(statusBars)` 的 `Column` 上量的——所以 inset 既在测量里又在和中。
+列的底部 `padding(vertical = 8.dp)` 又叠加了一层，被下面的网格二次预留。
 
-## Updating
+现在 `headerHeight` 是减去 inset 后量的，列只带 `top = 8.dp`。两页上第一行卡片都从头部的末端开始。
 
-The About section carries the running version and a check for a newer release. Nothing
-happens until the check is tapped: opening Settings costs no request and no GitHub
-quota, and declining the offered update starts no download.
+### 底栏的选中态 🎨
 
-The check also waits on a permission. On a device that has not yet allowed this app to
-install packages, tapping it opens the system's "install unknown apps" page first and
-sends nothing until the user comes back having switched it on — see [The permission is
-asked for before the check](#the-permission-is-asked-for-before-the-check-not-after-the-download).
+底栏没有文字标签，四个图标同尺寸同一底色，所以只换个颜色很容易被漏读——
+眼睛会先把它读成渲染瑕疵，再才读成位置。因此形状也变：选中项换成实心字形，
+用 `colorScheme.primary` 填充；未选中仍是 outline + `onSurfaceVariant`。
 
-### Where the version comes from
+填的是**字形自己的内部**，不是它背后的圆盘。圆盘是一个容器，容器在说「这一项被高亮了」；
+这里要的是**图标本身**变成主题色，那正是实心字形的用处。它也让底栏不需要额外几何：
+四项无论选中与否都是同一个尺寸，选择移动时不会有东西跳动。
 
-`GET https://api.github.com/repos/Teacherhand123/nhentaiApp/releases/latest`.
-
-A second Retrofit instance on its own base URL rather than another method on
-`NhentaiApi`: these are two unrelated services, and the interceptors that make the
-nhentai client work — per-endpoint rate budgets, token refresh, the `User`
-authorization prefix — are all wrong for `api.github.com`. The OkHttp client *is*
-shared, deliberately, because it carries the proxy configuration and the APK is served
-from a third host (`objects.githubusercontent.com`) that nothing else reaches.
-
-### Comparing versions
-
-`tag_name` against `BuildConfig.VERSION_NAME`, both parsed into a `major.minor.patch`
-triple. Not the strings — `"1.10.0" < "1.9.0"` is true lexicographically and false
-semantically. Not `versionCode` either: that is a monotonic build counter (1, 2, 3)
-with no arithmetic relationship to `1.1.0`.
-
-Equal versions are not an update, so a release already published for the running build
-is not offered forever. A tag that cannot be parsed is never offered.
-
-### The permission is asked for before the check, not after the download
-
-"Allow installs from this app" is a prerequisite of the check, not of the install.
-
-Asking at the point of installing meant the user found out late and expensively: tap
-check, wait for GitHub, accept the offer, watch several megabytes arrive, and only then
-be told to go and flip a system switch — with the download sitting on disk for a retry
-that might never come. Checking `canRequestPackageInstalls()` first makes the toggle the
-price of *knowing* a release exists, and the request is never sent on a device that
-would refuse the result.
-
-**There is no system dialog to pop.** `ACTION_MANAGE_UNKNOWN_APP_SOURCES` opens a page
-in Settings with a per-app switch; nothing can present a modal "allow this?" prompt. So
-the flow is: the tap opens that page, the row reports `AwaitingInstallPermission` while
-the user is away, and coming back is what resumes the check.
-
-That last step is the part worth being precise about. The resume effect fires on *every*
-return to the screen — a tab switch, waking the device — so the view model only acts on
-`AwaitingInstallPermission`. Backing out of Settings without granting drops to idle and
-reports it: a tap that opened a page and then silently did nothing would be worse than
-the check it declined to run.
-
-`UpdateState.NeedsInstallPermission` still exists for the late path. A permission revoked
-between the check and the install, or a ROM that hides the toggle from the first check
-while the installer still refuses, ends there — with the file already downloaded, the
-only useful action is opening the same page again.
-
-### Installing
-
-Android forbids silent installs, so the app downloads the APK and then hands it to the
-system installer through `ACTION_VIEW` on a `content://` URI. The user completes the
-install themselves; nothing can bypass that.
-
-- The package is written to `files/updates/` under a `.part` name and renamed only when
-complete, so a file that exists is a file that is whole.
-- A `FileProvider` exposes exactly that one directory. The installer runs in another
-process and could not otherwise read a file this app owns, and the read grant travels
-with the intent.
-- `REQUEST_INSTALL_PACKAGES` is still declared in the manifest, and `canRequestPackageInstalls()`
-is checked again immediately before launching: the permission can be revoked between
-the check and the install, and since Android 8 the installer refuses silently when it
-is missing -- offering the user nothing to act on.
-
-### Cleaning up
-
-The installer package is deleted on the *next* launch, not when the install finishes.
-Neither outcome is observable at that moment: a successful install replaces this
-package and kills the process, and whether the user cancelled is not reported reliably
-— most ROMs return `RESULT_CANCELED` regardless. `AppStartup` clears the directory on
-every start, which covers both.
+`animateColorAsState` 而不是硬切：底栏本身在 280ms 里滑动淡出（`ChromeVisibility`），
+在一个正在移动的栏里一帧出现的填充会读成两套系统。字形切换不做动画——
+两个变体共享视口和轮廓，在它们之间交叉淡化只会加一团糊。
 
 ---
 
-## Notices
+## 详情页 🖼️
 
-There is one place a transient message can appear, and it is the top of the screen.
+封面、标题、元数据行、按类型分组的标签、页面预览条和相关作品条，
+以及堆在角落里的一组圆按钮。
 
-### Why a banner and not a snackbar
+### 复制标题
 
-A snackbar sits at the bottom, where this app puts the page bar, the bottom navigation,
-and — on a detail screen — the floating buttons. It was landing on controls the user
-was about to press. It also meant each screen assembled its own: a notice slid down
-from the top as a capsule while a sign-out confirmation slid up from the bottom as a
-rounded rectangle, and nothing but coincidence kept them alike.
+长按标题放进剪贴板，并用横幅告知。复制的是**屏幕上**的内容：标题取决于语言开关，
+交回另一个语言的复制品，就是复制了一份用户没在看的东西。
 
-So `TopBannerHost` is now the only host, mounted once above the navigation graph in
-`NhentaiApp`. Every message — an expired session, favourites, settings, the reader —
-goes through it.
+不用 `SelectionContainer`：标题压在一层遮罩下的画面上，
+每次触碰都出现选择手柄和浮动工具条，只为了做任何人都只做一次的操作，那是多余的装饰。
 
-### Downloads announce their whole life cycle
+### 详情页的多标签搜索
 
-`Started`, `Completed`, `Failed` and `Cancelled` each raise a banner. A download
-outlives the screen it was started from, so a card turning green in a tab the user is
-not looking at is not feedback.
+长按任意标签进入选择；继续长按增删。选中的 chip 保留它所属类型的色调——那个色调是
+「这是什么类型的标签」的表达——并加一圈主题色描边，所以选中的 chip 仍然可读作它本来那个标签。
+点击标签仍然是单标签搜索，长按才是用来区分两者的。
 
-This was removed once and has now been restored, and both halves of that history
-matter.
+只要选了东西，搜索按钮就出现在堆叠上方，返回则收起它：`selectedTagIds` 非空**就是**这个模式，
+所以「选中了一个标签」和「屏幕正在挑标签」无法相互矛盾。返回在共享元素处理器之后处理，
+所以手势先离开模式，再离开屏幕。
 
-**Why it was removed.** A version announced all four and the result was unusable: a
-batch of five taps produced a stream of notices that could not be dismissed faster
-than they arrived. `DownloadEvents` was reduced to a bare `Unit` — no message, no
-event type — purely to make the stream stop.
+搜索用空格连接选中的标签，服务器读作 AND，按类型排序，好让查询读起来和标签列表一致。
+这也是为什么同时选一个分类和另一个分类什么都找不到——两个互斥事实的 AND 是空的，
+和[筛选合成](#搜索继承首页的筛选)小心地不重复添加字段是同一个理由。
 
-**Why that diagnosis was wrong.** The flood was not caused by announcing four stages.
-It was caused by the queue identifying messages by their *content*: `BannerMessage` is
-a data class, so two identical notices collided on the same key in the
-`Map<BannerMessage, Deferred>` that tracked completion, and one `show()` call would
-wait forever on a handle the other had overwritten. Separately, the host deduplicated
-arrivals on `(text, tone)` and never cleared that record, so a genuinely new message
-with the same wording was never shown at all. Both are recorded in `TopBannerHost`.
+查询是目的地上的一个字符串，所以搜索页完全不需要「一组标签」这个概念：
+框上方那个栈已经接受任何查询。
 
-The symptom looked like "too many notices"; the cause was one notice re-arming
-itself. Silence was applied to a queue defect.
+### 动作堆叠
 
-**Why it is safe now.** `BannerMessage` carries an `id` declared in the class body, so
-it is excluded from `equals` and unique per instance. The queue holds `Entry` objects
-rather than a map keyed by message, and the host keys its effect on that id. Two
-identical banners are two independent entries that each display once and each complete.
+从上到下：多标签搜索（挑标签时）、阅读、收藏、下载——越是常按的越靠下。
+每个从自己的圆心弹出，比上一个晚 60 ms，所以堆叠是装配起来而不是整块到达。
 
-A failure is announced only when it is final: a `Result.retry()` will run again, and
-reporting it would describe a decision nobody has made. Cancelling is announced with
-the `Info` tone rather than `Error` — nothing went wrong, the user asked for it.
+关于它有两件事是承重的，而且起初都错了。
 
-The `DownloadEvents` class still exists for a second reason: `lifecycle` wakes the
-progress poller in `DownloadRepository.activeDownloads`, which otherwise has no way to
-know when WorkManager's state changed. `emit()` alone wakes it; `emit(event)` also
-raises a banner.
+**这一列绝不能被包在 `if (detail != null)` 里。** `AnimatedVisibility` 在 `visible`
+从 false → true 时跑入场，但一个**首次组合时就已可见**的子项只是待在那里。
+把这一列包在决定其按钮是否可见的同一个条件里，意味着整个堆叠在载荷到达的那一帧一起出现，
+一个弹出动画都没跑。
 
-### One shape
-
-The banner is a capsule (`CircleShape`, which clamps to half the smaller dimension, so
-it stays a capsule at any content height rather than only when the row happens to be
-tall enough). Three tones decide the colours:
-
-| Tone | Used for | Container |
-| --- | --- | --- |
-| `Success` | sign-in, registration, cache cleared | accent container |
-| `Info` | sign-out, ordinary confirmations | accent container |
-| `Error` | network failure, rate limit, anything that did not work | error container |
-
-`Error` is deliberately the fixed red rather than the user's accent: an error tinted
-with the accent stops reading as an error, which is the same reason the theme pins its
-error role.
-
-#### The container has to actually be a container
-
-The accent palette is built by placing each role in a luminance band, and the container
-pair had been placed wrong: `primaryContainer` at 0.88 against `onPrimaryContainer` at
-0.20. 0.88 is not a light fill, it is the accent itself at near-full lightness — so a
-container banner drew dark text of the *same hue* on a nearly-as-light fill, about 0.4
-luminance apart with no chroma difference to separate them, and "Title copied" looked
-like text in the background colour. The pair moved together to the bands Material's own
-schemes use: the container into the 0.9s, the text into the 0.1s-0.2s, in both themes.
-
-The banner also names `onContainer` on its own `Text` rather than inheriting the
-surface's `contentColor`. It inherits correctly, but a banner is one line read for half
-a second: there is no context to recover a wrong colour from.
-
-### One queue
-
-`BannerQueueState` holds the queue and is reached through `LocalBannerQueue`, a
-composition local provided above the navigation graph. Two speakers can therefore fire
-at once without either being lost or overwriting the other mid-read — a session can
-expire while a settings confirmation is still on screen.
-
-The local has no default value, on purpose. A screen that emitted into a queue of its
-own would be shown by a host that does not exist and would fail silently, which is the
-class of bug this consolidation was meant to remove; an error at composition time is
-better than a notice nobody sees.
-
-`show` is suspending and returns when the banner leaves the screen, matching
-`SnackbarHostState.showSnackbar`. That is what let the migration be a change of
-plumbing rather than of behaviour: every call site's `LaunchedEffect` kept its shape.
-
-### An effect with no collector is silent, and a channel hides it
-
-The update row's reports — "already up to date", a failed download, a blocked install —
-were emitted into `UpdateViewModel.effects` from the day they were written and nothing
-ever subscribed. `Channel` buffers, so the sends succeeded, nothing threw, and every one
-of those messages was dropped. The row's state still changed, which is why the feature
-looked like it worked; what was missing was the announcement beside it.
-
-It was found while adding a fourth message to that enum, not by a test, and the lesson
-is the one the `LocalBannerQueue` note above already makes in the other direction: a
-queue with no default is an error at composition time, but a *channel* with no collector
-is silence at runtime. The two failure modes look identical from the user's seat and
-only one of them is prevented by the type system.
+**FAB 里的 `AnimatedContent` 必须关掉尺寸动画。** 它默认带非空 `SizeTransform`，
+会把**测量**尺寸朝新内容动画——而 `FloatingActionButton` 是按那个尺寸布局的。
+把书本字形换成两位数页码会在转场中改变按钮大小，让整个堆叠在动画期间横向偏移，
+并把视觉缩放变化压缩到两个相似盒子之间的几个像素，于是弹出看起来像根本没发生。
+现在内容在固定的 56 dp 槽里测量，`SizeTransform` 被去掉（`clip = false`），
+盒子恒定，只有缩放在动。
 
 ---
 
-## Tests
+## 收藏 💖
 
-`./gradlew testDebugUnitTest` — 155 tests.
+收藏页和首页用同样的部件搭建——两列网格、显式分页、随底栏移动的分页栏——因为它是同一类屏幕。
+区别在端点、两处空状态，以及没有最新/热门切换。
 
-Two things to know before trusting a green run:
+### 搜索按钮与查询胶囊同一行
 
-- **Pass `--rerun-tasks` when you changed only a resource.** The `BackupRulesTest`
-  cases read `res/xml/*.xml` off disk; Gradle considers the test task up to date when
-  no Kotlin changed, so an edited XML alone does not re-run them. That was verified by
-  breaking the rule deliberately and watching the suite pass, then fail only under
-  `--rerun-tasks`.
-- The count is asserted by nobody, so treat it as documentation rather than a
-  guarantee -- it has drifted before.
+右上角那个圆按钮的图标是**实心爱心内部挖空一个放大镜**（`HeartSearchIcon`）。
+Material 的图标集有爱心有放大镜，但没有办法把它们组合起来，而两个现成替代品读起来都不对：
+普通放大镜是每个其他屏幕都在用的「搜索」，它说不清**在搜什么**；普通爱心是收藏标签自己的字形，
+带着它的按钮看起来像打开这个屏幕的东西的小号副本。这里爱心是主语、镜片是动词，所以两者都该在同一个字形里。
 
-| Area | What is pinned |
+实心爱心画完后，镜片和手柄用 `BlendMode.Clear` 擦出来——只擦除不涂色。那只影响这个组合自身的图层，
+所以 `CompositingStrategy.Offscreen` 是防止擦除穿透按钮表面以及它后面的网格的东西。
+替代做法——爱心画成描边、镜片叠在上面——会得到一个内部是按钮底色的空心爱心，
+正是要避免的样子：爱心必须读成一个有洞的实体，而不是一个洞周围的线条。
+
+有查询时，胶囊行与这个按钮**共用一行**：胶囊在左、按钮在右，无论查询多长。
+
+- **没有查询时胶囊行整个不渲染**——没有边框、没有预留间隙、没有空带。
+  实现上这一点是承重的：`QueryTermsRow` 只在有 token 时占权重槽。
+  一个空的 Composable 提前 `return` 不产生节点，但**权重槽仍然会被分配**，
+  于是空槽吃掉整行宽度、把按钮推到行的**起点**（实测落在 x=28 而不是 x=1006）。
+  所以无条件用 `weight` 分支，空状态改用一个弹性 Spacer。
+- **胶囊行与搜索按钮共用一个滑出动画。** 往下滚时两者一起上滑消失，
+  往上滚时一起下滑显示，由 `ChromeVisibility.fraction` 驱动，与底栏同一个分数。
+  变换挂在**整行**上（`graphicsLayer { translationY; alpha }`），
+  而 `RoundActionButton` 收到 `visibility = 1f`——两处都做变换会叠加，
+  按钮会比胶囊多滑一倍距离。
+- **删除胶囊是查询编辑，不是改首页的筛选。** 与确认对话框完全一样：只收窄这个列表。
+  按 token 区间切而不是按空白，所以 `tag:"big breasts"` 中间的空格不会留下 `breasts"`。
+  删到空就回到未筛选状态。
+
+---
+
+## 设置 ⚙️
+
+设置标签页只列分区，每一行推入自己的屏幕，这让顶层短到一眼能读完；
+替代方案是一条长滚动，想找的东西永远在底部之外。
+
+四个分区是一个按 `SettingsSectionKey` 切换的 composable，不是四个文件：
+它们共享整个外框——标题、滚动行为、提示——只有主体不同。
+
+存储那一行读的是**上限**，不是当前占用。占用属于存储屏，挨着那些能释放它的操作。
+它也让列表只花一次偏好读取：`StorageViewModel` 在 `init` 只读上限，
+因为为了列表从不显示的数字而去遍历下载树、打开进度存储，是每次打开标签页都在做没人要的工作。
+
+删除下载会清掉每个被删作品的阅读进度——文件夹没了，指向它的条目会把用户重开到一个
+从未读过的页。单独清除进度是另一个动作，不碰任何文件，所以两者不是重复的。
+
+个性化里还有 **搜索时应用筛选**——决定搜索是否继承信息流的筛选。它排在那一节最后，
+因为它是唯一一行关于阅读器之外屏幕的设置，也正是它决定搜索页出现漏斗还是排序 chip。
+
+---
+
+## 更新 🔄
+
+关于分区里有当前版本和一个「检查新版本」。不点就什么都不发生：打开设置不花请求也不花 GitHub 额度，
+拒绝更新也不会开始下载。
+
+检查还等一个权限。在尚未允许本应用安装软件包的设备上，点它会先打开系统的
+「安装未知应用」页面，在用户回来并打开开关之前不发任何请求。
+
+### 版本号从哪来
+
+`GET https://api.github.com/repos/Teacherhand123/nhentaiApp/releases/latest`。
+
+第二个 Retrofit 实例挂在自己的 base URL 上，而不是 `NhentaiApi` 上多加一个方法：
+这是两个无关的服务，而让 nhentai 客户端工作的那些拦截器——按端点的额度、token 刷新、
+`User` 授权前缀——对 `api.github.com` 全是错的。OkHttp 客户端**是**共享的，
+这是刻意的：它带代理配置，而 APK 由第三个主机（`objects.githubusercontent.com`）提供，
+别的地方都到不了。
+
+### 比较版本
+
+`tag_name` 对 `BuildConfig.VERSION_NAME`，两者都解析成 `major.minor.patch` 三元组。
+不比字符串——`"1.10.0" < "1.9.0"` 按字典序为真、按语义为假。也不比 `versionCode`：
+那是单调递增的构建计数器（1、2、3），和 `1.1.0` 没有算术关系。
+
+相同版本不是更新，所以为当前构建发布过的 release 不会被永远提示。解析不了的 tag 永不提示。
+
+### 权限在检查之前要，不是下载之后
+
+「允许本应用安装」是**检查**的前提，不是安装的前提。
+
+在安装那一刻才要权限，意味着用户发现得太晚、也太贵：点检查、等 GitHub、接受提示、
+看着几兆字节下载完，然后才被告知去翻一个系统开关——而下载正躺在磁盘上等一次可能永远不来的重试。
+先检查 `canRequestPackageInstalls()` 让那个开关成为**知道**版本存在的代价，
+而在会拒绝结果的设备上永远不发那个请求。
+
+**没有系统弹窗可以弹。** `ACTION_MANAGE_UNKNOWN_APP_SOURCES` 打开的是设置里一个带
+每应用开关的页面，没有什么能呈现「允许吗？」的模态。所以流程是：点击打开那个页面，
+那一行在用户离开期间报 `AwaitingInstallPermission`，回来就是恢复检查的时机。
+
+最后这一步值得说准。恢复效果在**每次**回到这个屏幕时触发——切标签、唤醒设备——
+所以 view model 只对 `AwaitingInstallPermission` 作出反应。不授权就退出设置会掉回 idle 并报告它：
+一次打开页面然后静默无事的点击，比它拒绝执行的检查更糟。
+
+`UpdateState.NeedsInstallPermission` 仍为晚到的那条路保留着。检查与安装之间权限被撤销，
+或者某个 ROM 从第一次检查起就隐藏那个开关而安装器仍然拒绝，都会落在那里——
+文件已经下载好，唯一有用的动作是再打开同一个页面。
+
+### 安装
+
+Android 禁止静默安装，所以应用下载 APK 后通过 `content://` URI 上的 `ACTION_VIEW`
+交给系统安装器。安装由用户自己完成，没有什么能绕过它。
+
+- 包以 `.part` 名写入 `files/updates/`，完成时才改名，所以存在的文件就是完整的文件。
+- 一个 `FileProvider` 只暴露那一个目录。安装器跑在另一个进程，否则读不到本应用拥有的文件，
+  读权限随 intent 一起走。
+- 清单里仍声明 `REQUEST_INSTALL_PACKAGES`，并且在启动安装器之前**再次**检查
+  `canRequestPackageInstalls()`：权限可能在检查与安装之间被撤销，而自 Android 8 起
+  安装器在缺失时会静默拒绝——什么都不给用户做。
+
+### 清理
+
+安装器包在**下次**启动时删除，不是安装结束时。那一刻两种结果都观察不到：
+成功的安装会替换本包并杀掉进程，而用户是否取消并不可靠地报告——多数 ROM 一律返回 `RESULT_CANCELED`。
+`AppStartup` 每次启动清空那个目录，两种都能覆盖。
+
+---
+
+## 通知 📣
+
+瞬时消息只有一个地方出现：屏幕顶部。
+
+### 为什么是横幅不是 snackbar
+
+snackbar 在底部，而这个应用把分页栏、底部导航、以及详情页的浮动按钮都放在那里。
+它会落在用户正要按的控件上。它也意味着每个屏幕自己组装一个：一条通知从顶部滑下成胶囊，
+而一条退出确认从底部滑上成圆角矩形，除了巧合没有东西让它们保持一致。
+
+所以 `TopBannerHost` 现在是唯一的宿主，在 `NhentaiApp` 里挂载一次、位于导航图之上。
+每条消息——会话过期、收藏、设置、阅读器——都走它。
+
+### 下载播报它的整个生命周期
+
+`Started`、`Completed`、`Failed`、`Cancelled` 各升一条横幅。下载比启动它的屏幕活得久，
+所以一张卡片在用户没在看的标签页里变绿，不是反馈。
+
+这件事被移除过一次又恢复了，而前后两半都值得记。
+
+**为什么当初移除。** 有个版本播报全部四个阶段，结果不可用：五次点击的批量产生一串
+来不及关就来的通知。`DownloadEvents` 被削减成一个裸 `Unit`——没有消息、没有事件类型——
+纯粹是为了让流停下来。
+
+**为什么那个诊断是错的。** 刷屏不是因为播报了四个阶段，而是因为队列**按内容**识别消息：
+`BannerMessage` 是 data class，两条相同通知在追踪完成度的 `Map<BannerMessage, Deferred>` 里
+撞上同一个 key，一次 `show()` 会永远等一个被另一个覆盖掉的句柄。另外宿主按 `(text, tone)`
+去重且从不清理记录，所以一条措辞相同但确实全新的消息根本没被显示。两处都记在 `TopBannerHost` 里。
+
+症状看起来是「通知太多」，原因是一条通知在自己重新上膛。给一个队列缺陷用上了静音。
+
+**为什么现在安全。** `BannerMessage` 在类体里声明了 `id`，所以它被排除在 `equals` 之外、
+每个实例唯一。队列持 `Entry` 对象而不是按消息做 key 的 map，宿主以那个 id 为键。
+两条相同横幅是两个独立条目，各自显示一次、各自完成。
+
+失败只在**最终**失败时播报：`Result.retry()` 会再跑，报告它等于描述一个还没人做出的决定。
+取消用 `Info` 而非 `Error` 播报——没出错，是用户要求的。
+
+---
+
+## 测试 ✅
+
+`./gradlew testDebugUnitTest` —— 213 个测试。
+
+相信一次绿色之前要知道两件事：
+
+- **只改了资源时加 `--rerun-tasks`。** `BackupRulesTest` 从磁盘读 `res/xml/*.xml`；
+  没有 Kotlin 变更时 Gradle 认为测试任务是 up-to-date，所以单独编辑 XML 不会重跑它们。
+  这是靠故意破坏规则、看着测试套件照样通过、然后在 `--rerun-tasks` 下才失败验证出来的。
+- 这个数字没有任何断言守着，所以请当成文档而不是保证——它漂移过。
+
+| 区域 | 钉住了什么 |
 | --- | --- |
-| DTOs, URLs, serialisation | field mapping, CDN host resolution, the doubled-extension workaround |
-| Search syntax | the whole grammar, including quoted values and malformed terms |
-| Filter composition | that a typed field beats the panel's, per group; that a negated term claims nothing; that a page range survives whole |
-| Rate limiting | which waits are served and which are released, per-route budgets |
-| Token refresh | that a failed refresh does **not** replay the request |
-| Proof of work | leading-zero-bit boundaries, and a solved nonce re-verifying |
-| Reading progress | what counts as a position worth remembering |
-| Downloads | local paging arithmetic, resumable vs complete |
-| Detail screen | the sign-in state follows the repository as it changes |
+| DTO、URL、序列化 | 字段映射、CDN 主机解析、双扩展名的绕法 |
+| 搜索语法 | 整套语法，包括引号取值与畸形词 |
+| 筛选合成 | 手打字段按组胜过面板的；取反词不认领字段；页数区间整体存活 |
+| 限流 | 哪些等待被服务、哪些被释放，按路由的额度 |
+| token 刷新 | 刷新失败**不**重放请求 |
+| 工作量证明 | 前导零位边界，以及解出的 nonce 能重新验证 |
+| 阅读进度 | 什么算值得记忆的位置 |
+| 进度写入的取消 | 未调度就被取消的 launch 会丢；已经在 `edit` 里的写会在作用域取消后落盘；正在跑的变换被打断 |
+| 下载 | 本地分页算术、可续传与已完成 |
+| 详情页 | 登录态跟着仓储变化 |
+| 信息流路由 | 每个漏斗分组在任何顺序下都进入请求，且只有空筛选才走列表端点 |
+| 联想 | 各命名空间的前缀解析、手打值胜过空、每次插入都能干净解析 |
+| 联想请求 | 防抖后每词一次、退格走缓存、失败永不被缓存成空答案 |
+| 词移除 | 引号取值整体切掉而不是在内部空格处切 |
 
-The HTTP tests run against a `MockWebServer` and assert on real behaviour — what was
-sent, how many times, how long it waited — rather than on internal state. The view model
-tests use `kotlinx-coroutines-test` with a `StandardTestDispatcher`, chosen over an
-unconfined one precisely because the behaviours worth pinning are about ordering and
-cancellation, which an eager dispatcher hides.
+HTTP 测试跑在 `MockWebServer` 上并断言真实行为——发了什么、发了几次、等了多久——
+而不是内部状态。view model 测试用 `kotlinx-coroutines-test` 的 `StandardTestDispatcher`，
+特意选它而不是 unconfined：值得钉住的行为关乎顺序与取消，而一个急切的调度器会把它们藏起来。
 
 ---
 
-## License
+## 许可 📄
 
-Not affiliated with nhentai. For personal use.
+与 nhentai 无关，仅供个人使用。见文首的声明。

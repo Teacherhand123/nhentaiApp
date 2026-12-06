@@ -44,7 +44,26 @@ class SearchViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SearchUiState())
+    /**
+     * The query this screen was opened with, read from the route.
+     *
+     * Read in the constructor rather than inside the `init` coroutine, and that is
+     * what decides what the first frame looks like. `SavedStateHandle` is populated
+     * before the view model is built, so the value is available synchronously; the
+     * `init` read had two DataStore suspensions in front of it
+     * (`readerPreferences.settings.first()`, then `filterPreferences.current()`),
+     * during which the screen was already composed and drawn.
+     *
+     * Those frames were composed from default state -- empty query, `hasSearched =
+     * false` -- so the header drew its full-width empty field and the grid area drew
+     * the syntax help instead of results. Pushed from Home, where the query has
+     * already been typed, that read as a search box appearing and then rearranging
+     * itself into the answer. Seeding the state below from this value removes the
+     * empty frame entirely: the first thing drawn is the skeleton.
+     */
+    private val routeQuery: String = SearchRouteArgs.query(savedStateHandle)
+
+    private val _uiState = MutableStateFlow(SearchUiState.seededFrom(routeQuery))
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     init {
@@ -99,13 +118,12 @@ class SearchViewModel @Inject constructor(
                 )
             }
 
-            val initial = SearchRouteArgs.query(savedStateHandle)
-            if (initial.isNotBlank()) {
-                val parsed = SearchQueryParser.parse(initial)
-                _uiState.update { it.copy(query = initial, parsed = parsed) }
-                if (parsed.isValid) {
-                    load(page = 1, query = initial.trim(), sort = _uiState.value.sort)
-                }
+            // The text is already in the state (see [routeQuery]); what is left is
+            // the request. A malformed query is left un-sent, matching what
+            // `submit` does -- the field keeps it, with its complaint, for the user
+            // to fix.
+            if (routeQuery.isNotBlank() && _uiState.value.parsed.isValid) {
+                load(page = 1, query = routeQuery.trim(), sort = _uiState.value.sort)
             }
         }
     }
@@ -271,6 +289,66 @@ class SearchViewModel @Inject constructor(
         val state = _uiState.value
         if (state.activeTypedQuery.isBlank()) return
         load(page = state.currentPage, query = state.activeTypedQuery, sort = state.sort)
+    }
+
+    /**
+     * Replaces the running query with [next] after a term was deleted.
+     *
+     * `next` arrives already cut -- the screen owns the source string and the token
+     * ranges, so the arithmetic lives where the text does. What happens here is the
+     * transition: the box and the results both have to agree with the deletion, and
+     * the search has to run again.
+     *
+     * # Three writes, one state
+     *
+     * [query] is set as well as [activeTypedQuery]. The capsules describe
+     * [activeTypedQuery], and leaving the *field* holding the term that was just
+     * deleted would reopen the dialog on a query the results no longer match -- the
+     * same disagreement `onQueryChange` exists to prevent.
+     *
+     * An emptied query goes back to the syntax help rather than searching for
+     * nothing: `/search` refuses a blank query with a 400, and "no terms left" is not
+     * a search, it is the state this screen starts in.
+     *
+     * # No submit counter
+     *
+     * The counter is what tells the screen "a search ran, collapse the field". Here
+     * the field is already collapsed -- the capsules are only drawn in that state --
+     * so bumping it would collapse a box that is not open and, worse, would count as
+     * a submit for anything else that watches it.
+     */
+    fun removeTerm(next: String) {
+        val trimmed = next.trim()
+        val parsed = SearchQueryParser.parse(trimmed)
+
+        _uiState.update {
+            it.copy(
+                query = trimmed,
+                parsed = parsed,
+                activeTypedQuery = trimmed,
+                activeQuery = trimmed,
+            )
+        }
+
+        if (trimmed.isEmpty() || !parsed.isValid) {
+            // Nothing left to run. The grid drops back to the syntax help, which is
+            // also where the user would land after clearing the field by hand.
+            loadJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    galleries = emptyList(),
+                    currentPage = 1,
+                    totalPages = 1,
+                    isLoading = false,
+                    isPageLoading = false,
+                    hasSearched = false,
+                    error = null,
+                )
+            }
+            return
+        }
+
+        load(page = 1, query = trimmed, sort = _uiState.value.sort)
     }
     /** Applies one of the syntax hints, appending to whatever is already there. */
     fun applyExample(example: String) {
