@@ -60,8 +60,10 @@ import com.example.nhentai.ui.component.RoundActionButton
 import com.example.nhentai.ui.component.RoundActionDefaults
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.SearchQueryDialog
+import com.example.nhentai.ui.navigation.BottomBarHeight
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
+import kotlinx.coroutines.launch
 
 /**
  * Home screen: a two-column grid of galleries with explicit page navigation and a
@@ -126,6 +128,14 @@ fun HomeRoute(
     // transition instead of snapping between states.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
+
+        launch {
+            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+                if (!inProgress) {
+                    chrome.settle(atTop = !gridState.canScrollBackward)
+                }
+            }
+        }
 
         var lastOffset = gridState.firstVisibleItemScrollOffset
         var lastIndex = gridState.firstVisibleItemIndex
@@ -240,7 +250,7 @@ fun HomeRoute(
             gridState = gridState,
             // The buttons ride with the bottom bar: one fraction, one animation,
             // all of them out of the way while reading and all back on the way up.
-            chromeFraction = chrome.fraction,
+            chromeFraction = { chrome.fraction },
             onFilterClick = { showFilterSheet = true },
         )
 
@@ -291,7 +301,7 @@ private fun HomeContent(
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
     /** 1f = shown, 0f = scrolled away. Shared with the bottom bar. */
-    chromeFraction: Float = 1f,
+    chromeFraction: () -> Float = { 1f },
     onFilterClick: () -> Unit = {},
 ) {
     // Status-bar height in dp, read once per composition instead of applying an
@@ -337,10 +347,9 @@ private fun HomeContent(
         // -- the search button reports its full offset from the top of the content
         // -- so adding the inset here as well would reserve it twice.
         top = maxOf(statusBarInset + PILL_TOP_OVERLAP, pillHeight),
-        // The scaffold already reserves the bottom bar and the system navigation
-        // area, so only the pager needs extra room -- and it is the pager's
-        // *measured* footprint, not a constant.
-        bottom = pagerHeight + 12.dp,
+        // Reserve the bottom bar and the pager's measured footprint so the last
+        // row scrolls clear of both; constant so the grid never resizes on scroll.
+        bottom = BottomBarHeight + pagerHeight + 12.dp,
     )
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -547,11 +556,9 @@ private fun HomeContent(
                 onHeightChanged = { pagerHeight = it },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    // The pager is laid out inside the scaffold content, which has
-                    // already been inset by the bar. Adding that height again would
-                    // float it far above the bar. Zero padding is therefore correct
-                    // while the bar is shown, and it stays put as the bar fades.
-                    .padding(bottom = 0.dp),
+                    .graphicsLayer {
+                        translationY = -BottomBarHeight.toPx() * chromeFraction().coerceIn(0f, 1f)
+                    },
             )
     }
 }

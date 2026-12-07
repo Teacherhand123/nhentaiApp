@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,9 +24,11 @@ import com.example.nhentai.ui.common.displayLabel
 import com.example.nhentai.ui.feature.settings.components.SettingsDivider
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
 import com.example.nhentai.ui.feature.settings.components.SettingsSection
+import com.example.nhentai.ui.navigation.BottomBarHeight
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.SettingsSectionKey
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
+import kotlinx.coroutines.launch
 
 /**
  * Settings, as a list of sections.
@@ -70,6 +71,14 @@ fun SettingsRoute(
     LaunchedEffect(scrollState) {
         chrome.attachScope(this)
 
+        launch {
+            snapshotFlow { scrollState.isScrollInProgress }.collect { inProgress ->
+                if (!inProgress) {
+                    chrome.settle(atTop = scrollState.value == 0)
+                }
+            }
+        }
+
         var lastOffset = scrollState.value
         snapshotFlow { scrollState.value }.collect { offset ->
             chrome.onScroll((offset - lastOffset).toFloat())
@@ -81,23 +90,15 @@ fun SettingsRoute(
         WindowInsets.statusBars.getTop(this).toDp()
     }
 
-    Scaffold(
-        modifier = modifier,
-        // No automatic insets; the app's own Scaffold already reserves the bottom
-        // bar, and applying them twice made the content sit too low.
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding())
-                .verticalScroll(scrollState)
-                // A little air under the status bar, since there is no heading to
-                // provide it: without it the first card starts flush against the
-                // clock and looks clipped rather than placed.
-                .padding(top = statusBarInset + 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            // A little air under the status bar, and room at the bottom for the
+            // overlaid navigation bar.
+            .padding(top = statusBarInset + 12.dp, bottom = BottomBarHeight + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
             // No heading. The bottom bar already says "Settings" and is highlighted
             // while this screen is shown, so a title here repeated the one thing on
             // the screen the user could not have been in any doubt about -- at the
@@ -115,7 +116,6 @@ fun SettingsRoute(
                 }
             }
         }
-    }
 }
 
 /**

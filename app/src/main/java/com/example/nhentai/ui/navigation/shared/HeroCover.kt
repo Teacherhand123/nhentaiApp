@@ -5,38 +5,42 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.nhentai.ui.component.PageBarDefaults
+import kotlin.math.roundToInt
 
 /**
  * The cover image on the detail screen, animated from the tapped card's bounds.
@@ -128,24 +132,14 @@ fun HeroCover(
         val matchesActive = transition.galleryId == galleryId && transition.originBounds != null
         val isReturningHere = transition.returning && transition.galleryId == galleryId
         val origin = if (matchesActive) transition.originBounds ?: finalRect else finalRect
-        val current = if (!matchesActive || progress.value >= 1f) {
-            finalRect
-        } else {
-            lerpRect(origin, finalRect, progress.value)
-        }
-        val corner = if (!matchesActive) {
-            expandedCorner
-        } else {
-            lerpDp(collapsedCorner, expandedCorner, progress.value)
-        }
-        // Fade the cover in as it emerges from the tapped card so the lift-off
-        // has no abrupt pop on frame 0.
-        val expandAlpha = if (!matchesActive) {
-            1f
-        } else {
-            (progress.value / EXPAND_FADE_END).coerceIn(0f, 1f)
-        }
         val density = LocalDensity.current
+        val animatedShape = remember(matchesActive, collapsedCorner, expandedCorner, progress) {
+            InterpolatedRoundedShape(
+                startCorner = if (matchesActive) collapsedCorner else expandedCorner,
+                endCorner = expandedCorner,
+                fractionProvider = { if (matchesActive) progress.value else 1f },
+            )
+        }
 
         // Reserve the final height so nothing below jumps while animating.
         Box(
@@ -163,16 +157,33 @@ fun HeroCover(
         ) {
             Box(
                 modifier = Modifier
-                    .offset(
-                        x = with(density) { current.left.toDp() },
-                        y = with(density) { current.top.toDp() },
-                    )
-                    .size(
-                        width = with(density) { current.width.toDp() },
-                        height = with(density) { current.height.toDp() },
-                    )
-                    .graphicsLayer { alpha = if (isReturningHere) 0f else expandAlpha }
-                    .clip(RoundedCornerShape(corner))
+                    .layout { measurable, _ ->
+                        val p = progress.value
+                        val current = if (!matchesActive || p >= 1f) {
+                            finalRect
+                        } else {
+                            lerpRect(origin, finalRect, p)
+                        }
+                        val width = current.width.roundToInt().coerceAtLeast(0)
+                        val height = current.height.roundToInt().coerceAtLeast(0)
+                        val placeable = measurable.measure(Constraints.fixed(width, height))
+                        layout(width, height) {
+                            placeable.placeRelative(
+                                current.left.roundToInt(),
+                                current.top.roundToInt(),
+                            )
+                        }
+                    }
+                    .graphicsLayer {
+                        val expandAlpha = if (!matchesActive) {
+                            1f
+                        } else {
+                            (progress.value / EXPAND_FADE_END).coerceIn(0f, 1f)
+                        }
+                        alpha = if (isReturningHere) 0f else expandAlpha
+                        shape = animatedShape
+                        clip = true
+                    }
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .semantics { this.contentDescription = contentDescription.orEmpty() },
             ) {
@@ -269,42 +280,45 @@ fun SharedGalleryReturnOverlay(
     val fullPath = remember { Path() }
     val pillPath = remember { Path() }
     val diffPath = remember { Path() }
+    val clipCache = remember { ClipPathCache() }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fallbackWidth = constraints.maxWidth.toFloat()
         val target = transition.targetBounds
             ?: Rect(offset = Offset.Zero, size = Size(fallbackWidth, fallbackWidth * (4f / 3f)))
 
-        val fraction = transition.progress.value.coerceIn(0f, 1f)
-        val current = lerpRect(origin, target, fraction)
-        val corner = lerpDp(12.dp, 0.dp, fraction)
-        // Fade out gently as the cover settles onto the card so the underlying
-        // card (including its page-count badge) blends back in without a pop.
-        val collapseAlpha = (fraction / COLLAPSE_FADE_START).coerceIn(0f, 1f)
         val density = LocalDensity.current
-
         val pageBar = transition.pageBarBounds
         val cornerRadiusPx = with(density) { (PageBarDefaults.Height / 2).toPx() }
-        // Exclude the floating page bar capsule so cards sitting underneath it
-        // return behind the bar instead of briefly drawing over it and flashing.
-        val clipBar = pageBar?.takeIf { target.bottom <= it.top || fraction < 0.8f }
+        val animatedShape = remember(transition) {
+            InterpolatedRoundedShape(
+                startCorner = 12.dp,
+                endCorner = 0.dp,
+                fractionProvider = { transition.progress.value.coerceIn(0f, 1f) },
+            )
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
+                    val fraction = transition.progress.value.coerceIn(0f, 1f)
+                    val clipBar = pageBar?.takeIf { target.bottom <= it.top || fraction < 0.8f }
                     if (clipBar != null) {
-                        fullPath.reset()
-                        fullPath.addRect(Rect(0f, 0f, size.width, size.height))
-                        pillPath.reset()
-                        pillPath.addRoundRect(
-                            RoundRect(
-                                rect = clipBar,
-                                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                            ),
-                        )
-                        diffPath.reset()
-                        diffPath.op(fullPath, pillPath, PathOperation.Difference)
+                        if (clipCache.needsRebuild(size, clipBar, cornerRadiusPx)) {
+                            fullPath.reset()
+                            fullPath.addRect(Rect(0f, 0f, size.width, size.height))
+                            pillPath.reset()
+                            pillPath.addRoundRect(
+                                RoundRect(
+                                    rect = clipBar,
+                                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                                ),
+                            )
+                            diffPath.reset()
+                            diffPath.op(fullPath, pillPath, PathOperation.Difference)
+                            clipCache.update(size, clipBar, cornerRadiusPx)
+                        }
                         clipPath(diffPath) {
                             this@drawWithContent.drawContent()
                         }
@@ -315,16 +329,25 @@ fun SharedGalleryReturnOverlay(
         ) {
             Box(
                 modifier = Modifier
-                    .offset(
-                        x = with(density) { current.left.toDp() },
-                        y = with(density) { current.top.toDp() },
-                    )
-                    .size(
-                        width = with(density) { current.width.toDp() },
-                        height = with(density) { current.height.toDp() },
-                    )
-                    .graphicsLayer { alpha = collapseAlpha }
-                    .clip(RoundedCornerShape(corner))
+                    .layout { measurable, _ ->
+                        val fraction = transition.progress.value.coerceIn(0f, 1f)
+                        val current = lerpRect(origin, target, fraction)
+                        val width = current.width.roundToInt().coerceAtLeast(0)
+                        val height = current.height.roundToInt().coerceAtLeast(0)
+                        val placeable = measurable.measure(Constraints.fixed(width, height))
+                        layout(width, height) {
+                            placeable.placeRelative(
+                                current.left.roundToInt(),
+                                current.top.roundToInt(),
+                            )
+                        }
+                    }
+                    .graphicsLayer {
+                        val fraction = transition.progress.value.coerceIn(0f, 1f)
+                        alpha = (fraction / COLLAPSE_FADE_START).coerceIn(0f, 1f)
+                        shape = animatedShape
+                        clip = true
+                    }
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 AsyncImage(
@@ -338,6 +361,43 @@ fun SharedGalleryReturnOverlay(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+    }
+}
+
+private class ClipPathCache {
+    private var size: Size = Size.Unspecified
+    private var bar: Rect? = null
+    private var radius: Float = -1f
+
+    fun needsRebuild(size: Size, bar: Rect, radius: Float): Boolean =
+        this.size != size || this.bar != bar || this.radius != radius
+
+    fun update(size: Size, bar: Rect, radius: Float) {
+        this.size = size
+        this.bar = bar
+        this.radius = radius
+    }
+}
+
+private class InterpolatedRoundedShape(
+    private val startCorner: Dp,
+    private val endCorner: Dp,
+    private val fractionProvider: () -> Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val f = fractionProvider().coerceIn(0f, 1f)
+        val radiusPx = with(density) { lerpDp(startCorner, endCorner, f).toPx() }
+        return if (radiusPx <= 0f) {
+            Outline.Rectangle(Rect(Offset.Zero, size))
+        } else {
+            Outline.Rounded(
+                RoundRect(Rect(Offset.Zero, size), CornerRadius(radiusPx, radiusPx)),
+            )
         }
     }
 }

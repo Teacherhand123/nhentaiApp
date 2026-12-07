@@ -669,8 +669,10 @@ class DownloadRepositoryImpl @Inject constructor(
             downloadedPages = progress
                 .getInt(MangaDownloadWorker.PROGRESS_DOWNLOADED_PAGES, NOT_PUBLISHED)
                 .takeIf { it != NOT_PUBLISHED },
-            title = progress.getString(MangaDownloadWorker.PROGRESS_TITLE).orEmpty(),
-            thumbnailUrl = progress.getString(MangaDownloadWorker.PROGRESS_THUMBNAIL).orEmpty(),
+            title = progress.getString(MangaDownloadWorker.PROGRESS_TITLE)
+                ?.takeIf { it.isNotBlank() },
+            thumbnailUrl = progress.getString(MangaDownloadWorker.PROGRESS_THUMBNAIL)
+                ?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -698,8 +700,8 @@ class DownloadRepositoryImpl @Inject constructor(
          * filesystem for that one tick is correct.
          */
         val downloadedPages: Int?,
-        val title: String,
-        val thumbnailUrl: String,
+        val title: String?,
+        val thumbnailUrl: String?,
     )
 
     private companion object {

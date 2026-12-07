@@ -14,13 +14,14 @@ import dagger.hilt.android.HiltAndroidApp
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import javax.inject.Inject
+import javax.inject.Named
 
 /**
  * Application entry point.
  *
- * Implements [SingletonImageLoader.Factory] so Coil reuses the app's single
- * [OkHttpClient] — that keeps the connection pool warm across both API and
- * image traffic, and carries the mandatory `User-Agent` header for free.
+ * Implements [SingletonImageLoader.Factory] so Coil uses the media [OkHttpClient]
+ * (sharing the base connection pool and carrying `User-Agent`, without API auth
+ * credentials or per-path rate-limit tracking).
  */
 @HiltAndroidApp
 class NhentaiApplication :
@@ -29,7 +30,8 @@ class NhentaiApplication :
     Configuration.Provider {
 
     @Inject
-    lateinit var okHttpClient: OkHttpClient
+    @Named("mediaHttp")
+    lateinit var mediaHttpClient: OkHttpClient
 
     @Inject
     lateinit var appStartup: AppStartup
@@ -60,7 +62,7 @@ class NhentaiApplication :
             .components {
                 add(
                     coil3.network.okhttp.OkHttpNetworkFetcherFactory(
-                        callFactory = { okHttpClient },
+                        callFactory = { mediaHttpClient },
                     ),
                 )
             }

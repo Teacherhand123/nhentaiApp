@@ -63,10 +63,13 @@ import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
 import com.example.nhentai.ui.component.PullToRefresh
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.nhentai.ui.feature.home.CardOverlayPill
 import com.example.nhentai.ui.feature.home.GalleryCard
+import com.example.nhentai.ui.navigation.BottomBarHeight
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
+import kotlinx.coroutines.launch
 
 /**
  * Downloads: the galleries saved for offline reading, and whatever is arriving.
@@ -104,6 +107,14 @@ fun DownloadsRoute(
     // Scroll drives the bottom bar, exactly as on Home and Favourites.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
+
+        launch {
+            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+                if (!inProgress) {
+                    chrome.settle(atTop = !gridState.canScrollBackward)
+                }
+            }
+        }
 
         var lastOffset = gridState.firstVisibleItemScrollOffset
         var lastIndex = gridState.firstVisibleItemIndex
@@ -185,6 +196,7 @@ fun DownloadsRoute(
             onLast = viewModel::goToLastPage,
             onGoToPage = viewModel::goToPage,
             onRefresh = viewModel::refresh,
+            chromeFraction = { chrome.fraction },
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
     }
@@ -206,6 +218,7 @@ private fun DownloadsContent(
     /** Pull-to-refresh: re-reads the download folders from disk. */
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    chromeFraction: () -> Float = { 1f },
 ) {
     val density = LocalDensity.current
 
@@ -271,9 +284,9 @@ private fun DownloadsContent(
                         // No pill on this screen, so the status-bar inset is the
                         // only thing kept at the top.
                         top = statusBarInset,
-                        // Reserve the bar's measured footprint so the last row is
-                        // not hidden behind it.
-                        bottom = pagerHeight + GalleryGridDefaults.Spacing,
+                        // Reserve the bottom bar and pager's measured footprint so
+                        // the last row is not hidden behind either.
+                        bottom = BottomBarHeight + pagerHeight + GalleryGridDefaults.Spacing,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(GalleryGridDefaults.Spacing),
                     verticalArrangement = Arrangement.spacedBy(GalleryGridDefaults.Spacing),
@@ -303,7 +316,11 @@ private fun DownloadsContent(
                     onLast = onLast,
                     onGoToPage = onGoToPage,
                     onHeightChanged = { pagerHeight = it },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            translationY = -BottomBarHeight.toPx() * chromeFraction().coerceIn(0f, 1f)
+                        },
                 )
             }
         }

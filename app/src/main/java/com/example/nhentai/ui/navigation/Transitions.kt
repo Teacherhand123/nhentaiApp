@@ -80,6 +80,21 @@ object DetailTransitions {
         )
 
     /**
+     * Enter used when a shared cover is expanding from a grid card.
+     *
+     * Fade only — no whole-screen scale: scaling the destination shifts and shrinks
+     * [com.example.nhentai.ui.navigation.shared.HeroCover]'s local coordinate space relative to the unscaled `originBounds`
+     * recorded in root coordinates, causing a subtle jump on frame 0.
+     */
+    fun sharedEnter(): EnterTransition =
+        fadeIn(
+            animationSpec = tween(
+                durationMillis = NavMotion.ENTER_DURATION,
+                easing = NavMotion.decelerate,
+            ),
+        )
+
+    /**
      * Exit used on push. Fade only — no scaling.
      *
      * A `scaleOut` here also runs when the destination is popped, because

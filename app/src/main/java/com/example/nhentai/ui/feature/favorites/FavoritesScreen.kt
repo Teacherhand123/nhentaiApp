@@ -70,8 +70,10 @@ import com.example.nhentai.ui.component.RoundActionDefaults
 import com.example.nhentai.ui.component.SearchQueryDialog
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.feature.home.HomeChrome
+import com.example.nhentai.ui.navigation.BottomBarHeight
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
+import kotlinx.coroutines.launch
 
 /**
  * Favourites: the signed-in account's saved galleries.
@@ -103,6 +105,14 @@ fun FavoritesRoute(
     // Scroll drives the bottom bar, exactly as on Home.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
+
+        launch {
+            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+                if (!inProgress) {
+                    chrome.settle(atTop = !gridState.canScrollBackward)
+                }
+            }
+        }
 
         var lastOffset = gridState.firstVisibleItemScrollOffset
         var lastIndex = gridState.firstVisibleItemIndex
@@ -215,7 +225,7 @@ fun FavoritesRoute(
             },
             // The search button rides with the bottom bar: one fraction, one
             // animation, the same as on Home.
-            chromeFraction = chrome.fraction,
+            chromeFraction = { chrome.fraction },
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
     }
@@ -260,7 +270,7 @@ private fun FavoritesContent(
     /** Drops one term from the running query and re-runs the list. */
     onRemoveTerm: (SearchToken) -> Unit,
     /** 1f = shown, 0f = scrolled away. Shared with the bottom bar. */
-    chromeFraction: Float = 1f,
+    chromeFraction: () -> Float = { 1f },
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -316,10 +326,9 @@ private fun FavoritesContent(
         // it -- the button reports its full offset from the top of the content -- so
         // adding it here as well would reserve it twice.
         top = maxOf(statusBarInset + HomeChrome.TopOverlap, rowHeight),
-        // The scaffold already reserves the bottom bar and the system navigation
-        // area, so only the pager needs extra room -- and it is the pager's
-        // *measured* footprint, not a constant.
-        bottom = pagerHeight + 12.dp,
+        // Reserve the bottom bar and the pager's measured footprint so the last
+        // row scrolls clear of both.
+        bottom = BottomBarHeight + pagerHeight + 12.dp,
     )
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -340,7 +349,7 @@ private fun FavoritesContent(
                 }
                 FilledTonalButton(
                     onClick = onSignInClick,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = BottomBarHeight + 32.dp),
                 ) {
                     Text(stringResource(R.string.action_sign_in))
                 }
@@ -462,7 +471,11 @@ private fun FavoritesContent(
                     onLast = onLast,
                     onGoToPage = onGoToPage,
                     onHeightChanged = { pagerHeight = it },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            translationY = -BottomBarHeight.toPx() * chromeFraction().coerceIn(0f, 1f)
+                        },
                 )
             }
         }
@@ -527,11 +540,6 @@ private fun FavoritesContent(
         // `RoundActionButton` is therefore given `visibility = 1f` and does no sliding
         // of its own -- otherwise the two transforms would compose and the button would
         // travel twice as far as the capsules over the same gesture.
-        val chrome = chromeFraction.coerceIn(0f, 1f)
-        val slide = with(density) {
-            (RoundActionDefaults.ButtonSize + RoundActionDefaults.SlideOvershoot).toPx()
-        }
-
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -545,6 +553,8 @@ private fun FavoritesContent(
                 // the status bar, and driven by the fraction the scroll already
                 // produces rather than by an animation of its own.
                 .graphicsLayer {
+                    val chrome = chromeFraction().coerceIn(0f, 1f)
+                    val slide = (RoundActionDefaults.ButtonSize + RoundActionDefaults.SlideOvershoot).toPx()
                     translationY = -slide * (1f - chrome)
                     alpha = chrome
                 }
@@ -592,7 +602,7 @@ private fun FavoritesContent(
                 // The row slides and fades, not this button: see the note above. A
                 // second transform here would compose with the row's and send the
                 // button twice as far as the capsules beside it.
-                visibility = 1f,
+                visibility = { 1f },
                 // The row has already placed the button and applied the gap, so it
                 // is given no offset of its own.
                 topOffset = 0.dp,

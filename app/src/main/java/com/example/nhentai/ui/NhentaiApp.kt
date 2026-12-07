@@ -9,13 +9,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -153,42 +149,16 @@ fun NhentaiApp(
         LocalBannerQueue provides bannerQueue,
         LocalStatusBarScrimState provides scrimState,
     ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            // No automatic insets.
-            //
-            // Scaffold normally folds the status bar into `innerPadding`, and every
-            // screen then applies that padding *and* its own insets, doubling the
-            // top gap. Zeroing it here makes each destination responsible for
-            // exactly one inset, and lets screens that draw edge to edge (the
-            // detail cover) reach the top of the display.
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (showBottomBar) {
-                    BottomBar(
-                        currentDestination = currentDestination,
-                        visibility = chrome.fraction,
-                        onSelect = { target ->
-                            // Switching tabs is the one moment the chrome should be
-                            // put back to its resting state.
-                            //
-                            // Doing it in the screens instead meant it also ran when
-                            // returning from a gallery -- they re-enter the composition
-                            // on the way back, and the bar would slide up while the
-                            // list stayed exactly where the user left it.
-                            chrome.reset()
-                            navController.navigateToTopLevel(target)
-                        },
-                    )
-                }
-            },
-        ) { innerPadding ->
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = Destination.Home.route,
-            // Only the bottom bar is reserved here; each screen adds its own top
-            // inset because several of them draw under the status bar on purpose.
-            modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
+            modifier = Modifier.fillMaxSize(),
         ) {
             topLevelDestination(Destination.Home.route) {
                 HomeRoute(
@@ -419,7 +389,13 @@ fun NhentaiApp(
                         defaultValue = false
                     },
                 ),
-                enterTransition = { detailEnter() },
+                enterTransition = {
+                    if (sharedTransition.galleryId != null && sharedTransition.originBounds != null) {
+                        DetailTransitions.sharedEnter()
+                    } else {
+                        detailEnter()
+                    }
+                },
                 exitTransition = { detailExit() },
                 popEnterTransition = { detailPopEnter() },
                 popExitTransition = {
@@ -480,7 +456,18 @@ fun NhentaiApp(
             ) {
                 ReaderRoute()
             }
-            }
+        }
+
+        if (showBottomBar) {
+            BottomBar(
+                currentDestination = currentDestination,
+                visibilityProvider = { chrome.fraction },
+                onSelect = { target ->
+                    chrome.reset()
+                    navController.navigateToTopLevel(target)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         SharedGalleryReturnOverlay(transition = sharedTransition)
@@ -521,7 +508,8 @@ fun NhentaiApp(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-    }
+            }
+        }
     }
 }
 

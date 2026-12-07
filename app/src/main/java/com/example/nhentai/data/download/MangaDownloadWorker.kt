@@ -63,11 +63,6 @@ class MangaDownloadWorker @AssistedInject constructor(
     private val events: DownloadEvents,
 ) : CoroutineWorker(context, params) {
 
-    private val permits = Semaphore(MAX_CONCURRENT_PAGES)
-
-    /** Paces requests independently of how many slots are free. */
-    private val rate = TokenBucket(REQUESTS_PER_SECOND)
-
     /**
      * Last time progress was written to WorkManager, in `System.nanoTime` terms.
      *
@@ -188,7 +183,13 @@ class MangaDownloadWorker @AssistedInject constructor(
 
         Log.d(TAG, "gallery $galleryId: ${detail.pages.size} pages, ${missing.size} to fetch")
 
-        val outcome = downloadAll(galleryId, missing, totalPages = detail.pages.size)
+        val outcome = downloadAll(
+            galleryId = galleryId,
+            pages = missing,
+            totalPages = detail.pages.size,
+            title = detail.prettyTitle,
+            thumbnailUrl = detail.thumbnailUrl,
+        )
 
         // Every page present: write the metadata that makes the folder readable.
         if (outcome.failedPages.isEmpty()) {
@@ -315,6 +316,8 @@ class MangaDownloadWorker @AssistedInject constructor(
         galleryId: Long,
         pages: List<GalleryPage>,
         totalPages: Int,
+        title: String,
+        thumbnailUrl: String,
     ): DownloadOutcome {
         val failed = ConcurrentLinkedQueue<Int>()
         val consecutiveFailures = AtomicInteger(0)
@@ -402,8 +405,8 @@ class MangaDownloadWorker @AssistedInject constructor(
                                             galleryId = galleryId,
                                             pageCount = totalPages,
                                             downloadedPages = done,
-                                            title = null,
-                                            thumbnailUrl = null,
+                                            title = title,
+                                            thumbnailUrl = thumbnailUrl,
                                         ),
                                     )
                                 }
@@ -635,6 +638,15 @@ class MangaDownloadWorker @AssistedInject constructor(
          * modest proxy keeps up.
          */
         private const val REQUESTS_PER_SECOND = 2
+
+        /**
+         * Shared across all concurrent gallery workers in this process so starting
+         * multiple gallery downloads at once does not multiply CDN/proxy load.
+         */
+        private val permits = Semaphore(MAX_CONCURRENT_PAGES)
+
+        /** Process-wide request pacing shared across concurrent gallery workers. */
+        private val rate = TokenBucket(REQUESTS_PER_SECOND)
 
         /**
          * Consecutive page failures that mean the server cannot be reached.

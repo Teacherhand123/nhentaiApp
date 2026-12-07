@@ -221,4 +221,24 @@ class RetryBackoffInterceptorTest {
             elapsedMs < 3_000,
         )
     }
+
+    @Test
+    fun `cancelled call is not retried or logged`() {
+        server.enqueue(MockResponse().setResponseCode(200).setBodyDelay(5, TimeUnit.SECONDS))
+
+        var retries = 0
+        val call = client(maxAttempts = 3, onRetry = { retries++ })
+            .newCall(request("/api/v2/galleries"))
+        call.cancel()
+
+        var thrown: Throwable? = null
+        try {
+            call.execute()
+        } catch (e: IOException) {
+            thrown = e
+        }
+
+        assertTrue("expected an IOException for cancelled call", thrown != null)
+        assertEquals("cancelled call must not invoke onRetry", 0, retries)
+    }
 }

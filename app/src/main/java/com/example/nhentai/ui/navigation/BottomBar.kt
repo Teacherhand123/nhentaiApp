@@ -45,29 +45,28 @@ import androidx.navigation.NavDestination.Companion.hierarchy
  *   items accessible.
  * - The background is translucent with a soft blur-like gradient rather than a
  *   solid surface, so the artwork underneath stays visible while scrolling.
- * - [visibility] is a `0f..1f` fraction driven by [ChromeVisibility]: the bar
- *   slides down and fades out together, which reads as "getting out of the way"
- *   rather than blinking off.
+ * - [visibilityProvider] supplies a `0f..1f` fraction driven by [ChromeVisibility]
+ *   and is read only inside `graphicsLayer` so scrolling never triggers recomposition
+ *   or container relayout.
  */
 @Composable
 fun BottomBar(
     currentDestination: NavDestination?,
-    visibility: Float,
+    visibilityProvider: () -> Float,
     onSelect: (TopLevelDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Height and alpha both track `visibility` directly.
-    //
-    // An intermediate `animateDpAsState` here animated twice — once in
-    // ChromeVisibility and again locally — which made the bar lag behind the tab
-    // row above it. `visibility` is already animated, so it is the single source
-    // of truth. The component is also never removed from composition: an early
-    // `return` at zero visibility is what made it pop rather than slide.
+    // Fixed layout height; slide and fade are applied in `graphicsLayer` so the
+    // underlying navigation host never resizes during scroll.
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(BottomBarHeight * visibility)
-            .graphicsLayer { alpha = visibility },
+            .height(BottomBarHeight)
+            .graphicsLayer {
+                val v = visibilityProvider().coerceIn(0f, 1f)
+                translationY = size.height * (1f - v)
+                alpha = v
+            },
     ) {
         Row(
             modifier = Modifier

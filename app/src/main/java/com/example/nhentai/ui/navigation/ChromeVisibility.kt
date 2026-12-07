@@ -34,8 +34,6 @@ class ChromeVisibility {
     var fraction by mutableFloatStateOf(1f)
         private set
 
-    private var accumulated = 0f
-
     /** Set once composition starts; without it [onScroll] cannot animate. */
     private var scope: CoroutineScope? = null
 
@@ -148,13 +146,20 @@ class ChromeVisibility {
     }
 
     fun hide() {
-        accumulated = 0f
         animateTo(0f)
     }
 
     fun show() {
-        accumulated = 0f
         animateTo(1f)
+    }
+
+    /**
+     * Snaps the chrome cleanly to shown or hidden once a drag/fling finishes,
+     * so bars never stay half-clipped mid-screen. Always reveals at the top.
+     */
+    fun settle(atTop: Boolean = false) {
+        if (suppressScroll) return
+        if (atTop || fraction >= 0.5f) show() else hide()
     }
 
     /**
@@ -165,7 +170,6 @@ class ChromeVisibility {
      * show a transition the user did not cause.
      */
     fun reset() {
-        accumulated = 0f
         animation?.cancel()
         fraction = 1f
     }

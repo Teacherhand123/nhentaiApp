@@ -14,9 +14,9 @@ import coil3.request.ImageRequest
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Warms the disk cache for the pages just ahead of the reader.
@@ -99,8 +99,8 @@ fun PagePrefetcher(
 
                 val inFlight = mutableListOf<Disposable>()
                 try {
-                    range.forEach { index ->
-                        val page = pages.getOrNull(index) ?: return@forEach
+                    range.forEach { pageIndex ->
+                        val page = pages.getOrNull(pageIndex) ?: return@forEach
 
                         // A downloaded page needs no warming: reading it from disk
                         // is already faster than any network fetch, and enqueueing
@@ -116,9 +116,12 @@ fun PagePrefetcher(
                                 .build(),
                         )
                     }
-                    // Hold the collector open until the batch finishes, so a later
-                    // scroll can still dispose requests that have not completed.
-                    delay(PREFETCH_SETTLE_MS)
+                    // Await actual completion (up to a generous ceiling matching the
+                    // HTTP read timeout) instead of cutting off slow/proxied batches
+                    // prematurely; scrolling or leaving cancels immediately via finally.
+                    withTimeoutOrNull(PREFETCH_BATCH_TIMEOUT_MS) {
+                        inFlight.forEach { it.job.join() }
+                    }
                 } finally {
                     inFlight.forEach(Disposable::dispose)
                 }
@@ -126,8 +129,8 @@ fun PagePrefetcher(
     }
 }
 
-/** How long a prefetch batch is allowed to run before it is abandoned. */
-private const val PREFETCH_SETTLE_MS = 2_000L
+/** Upper bound for a single prefetch batch before stale requests are disposed. */
+private const val PREFETCH_BATCH_TIMEOUT_MS = 30_000L
 
 /**
  * How long the reader must stay on one page before the pages ahead are fetched.

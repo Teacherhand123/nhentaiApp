@@ -53,28 +53,82 @@ object NetworkModule {
     @Named("baseUrl")
     fun provideBaseUrl(): String = BuildConfig.BASE_URL
 
+    private fun createLoggingInterceptor(): HttpLoggingInterceptor = HttpLoggingInterceptor().apply {
+        level = if (BuildConfig.DEBUG) {
+            HttpLoggingInterceptor.Level.BASIC
+        } else {
+            HttpLoggingInterceptor.Level.NONE
+        }
+    }
+
+    private fun createRetryBackoffInterceptor(): RetryBackoffInterceptor =
+        RetryBackoffInterceptor { request, attempt, delayMs, reason ->
+            Log.d(
+                "RetryBackoff",
+                "retry $attempt ${request.method} ${request.url.encodedPath} " +
+                    "in ${delayMs}ms ($reason)",
+            )
+        }
+
+    /**
+     * Shared root HTTP client owning the connection pool, dispatcher, timeouts,
+     * and system proxy configuration, without any nhentai-API-specific
+     * interceptors. Derived clients use [OkHttpClient.newBuilder] so they share
+     * the same underlying pool and threads.
+     */
+    @Provides
+    @Singleton
+    @Named("baseHttp")
+    fun provideBaseOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    /**
+     * Client for non-API HTTP traffic (image CDNs, page downloads, GitHub update
+     * checks and APK downloads). Shares [baseClient]'s connection pool and proxy
+     * configuration, attaches the mandatory `User-Agent`, and retries transient
+     * failures — without leaking nhentai `Authorization` headers or polluting
+     * [com.example.nhentai.data.remote.interceptor.RateLimitRegistry] with CDN image paths or GitHub routes.
+     */
+    @Provides
+    @Singleton
+    @Named("mediaHttp")
+    fun provideMediaOkHttpClient(
+        @Named("baseHttp") baseClient: OkHttpClient,
+    ): OkHttpClient = baseClient.newBuilder()
+        .addInterceptor { chain ->
+            val original = chain.request()
+            val request = if (original.header("User-Agent") == null) {
+                original.newBuilder()
+                    .header("User-Agent", BuildConfig.USER_AGENT)
+                    .build()
+            } else {
+                original
+            }
+            chain.proceed(request)
+        }
+        .addInterceptor(createRetryBackoffInterceptor())
+        .addInterceptor(createLoggingInterceptor())
+        .build()
+
     @Provides
     @Singleton
     fun provideOkHttpClient(
+        @Named("baseHttp") baseClient: OkHttpClient,
         tokenProvider: TokenProvider,
         // Lazy, not direct: the repository needs this client to make its own
         // requests, so injecting it eagerly would form a cycle. Nothing touches
         // the repository until a 401 actually asks for a refresh.
         authRepository: Lazy<AuthRepositoryImpl>,
     ): OkHttpClient {
-        val logging = HttpLoggingInterceptor().apply {
-            level = if (BuildConfig.DEBUG) {
-                HttpLoggingInterceptor.Level.BASIC
-            } else {
-                HttpLoggingInterceptor.Level.NONE
-            }
-        }
-
         // Whether the budgets are the authenticated ones is decided per request
         // rather than once: a user can sign in or out while the app is running.
         val isAuthenticated: () -> Boolean = { tokenProvider.hasToken() }
 
-        return OkHttpClient.Builder()
+        return baseClient.newBuilder()
             // Outermost: attach headers once, before anything can retry. A retry
             // re-runs the inner chain, so without this ordering each attempt would
             // re-derive headers and the retried request would look unauthenticated.
@@ -118,18 +172,8 @@ object NetworkModule {
             )
             // Innermost of the three: retries the actual network call with
             // backoff, including honouring `Retry-After` on 429.
-            .addInterceptor(RetryBackoffInterceptor { request, attempt, delayMs, reason ->
-                Log.d(
-                    "RetryBackoff",
-                    "retry $attempt ${request.method} ${request.url.encodedPath} " +
-                        "in ${delayMs}ms ($reason)",
-                )
-            })
-            .addInterceptor(logging)
-            .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
+            .addInterceptor(createRetryBackoffInterceptor())
+            .addInterceptor(createLoggingInterceptor())
             .build()
     }
 
@@ -152,22 +196,15 @@ object NetworkModule {
     /**
      * Retrofit for GitHub, kept separate from the nhentai one.
      *
-     * A second instance rather than a second base URL on the first, because
-     * these are two unrelated services: the interceptors that make sense for
-     * nhentai (per-endpoint rate budgets, token refresh, the `User`
-     * authorization prefix) are all wrong for `api.github.com`, and the shared
-     * client's `RateLimitRegistry` would be pacing routes on a host it knows
-     * nothing about.
-     *
-     * The OkHttp client is shared, deliberately: it carries the proxy settings,
-     * and without them neither the API call nor the APK download would work on a
-     * device that reaches the internet through one.
+     * Uses `@Named("mediaHttp")` so it shares the connection pool, proxy settings,
+     * `User-Agent`, and retry policy without attaching nhentai's
+     * `Authorization: User <token>` header or hitting nhentai's [RateLimitInterceptor].
      */
     @Provides
     @Singleton
     @Named("updateRetrofit")
     fun provideUpdateRetrofit(
-        client: OkHttpClient,
+        @Named("mediaHttp") client: OkHttpClient,
         json: Json,
     ): Retrofit = Retrofit.Builder()
         .baseUrl(UpdateApi.BASE_URL)

@@ -71,6 +71,7 @@ import com.example.nhentai.ui.feature.home.FeedFilterSheet
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
+import kotlinx.coroutines.launch
 
 /**
  * Search screen: query box, sort selector, results grid and a page bar.
@@ -111,6 +112,14 @@ fun SearchRoute(
     // Feed scroll deltas into the shared chrome state, exactly as Home does.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
+
+        launch {
+            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+                if (!inProgress) {
+                    chrome.settle(atTop = !gridState.canScrollBackward)
+                }
+            }
+        }
 
         var lastOffset = gridState.firstVisibleItemScrollOffset
         var lastIndex = gridState.firstVisibleItemIndex
@@ -201,7 +210,7 @@ fun SearchRoute(
         onRetry = viewModel::retry,
         onGalleryClick = onGalleryClick,
         gridState = gridState,
-        chromeFraction = chrome.fraction,
+        chromeFraction = { chrome.fraction },
         suggestions = suggestions,
         onRemoveTerm = { token ->
             // The typed query, not the composed one: the capsule's range was measured
@@ -239,7 +248,7 @@ private fun SearchContent(
     onRetry: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     gridState: LazyGridState,
-    chromeFraction: Float,
+    chromeFraction: () -> Float,
     suggestions: SearchSuggestionsViewModel,
     /**
      * Drops one term from the running query and re-runs it.
@@ -383,24 +392,6 @@ private fun SearchContent(
     // are facts about the query, and they cannot get stuck.
     val editing = uiState.isEditing || (boxOpen && !uiState.hasSearched)
 
-    // The header rides with the bottom bar: scrolling down slides it up and out,
-    // scrolling up brings it back, both driven by the one fraction Home uses for
-    // its corner buttons so the two screens behave identically.
-    //
-    // Except while the query is being written. Typing into a field that is sliding
-    // away under the keyboard is unusable, and `editing` already means exactly that
-    // -- there is no separate focus flag, because a field that is in the tree is the
-    // only thing that can hold the caret.
-    val headerVisibility = if (editing) 1f else chromeFraction
-
-    // The header slides by its own height plus a little, so nothing is left hanging
-    // below the status bar once it is fully hidden. Same overshoot as Home's
-    // buttons, which is what makes the two read as one movement.
-    val headerSlide = with(density) {
-        (headerHeight + RoundActionDefaults.SlideOvershoot).toPx()
-    }
-    val headerTranslation = -headerSlide * (1f - headerVisibility.coerceIn(0f, 1f))
-
     Box(modifier = modifier.fillMaxSize()) {
         // Content fills the whole screen and starts at y=0. The header's space is
         // reserved inside the grid rather than above it, which is what keeps the
@@ -428,8 +419,10 @@ private fun SearchContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    translationY = headerTranslation
-                    alpha = headerVisibility.coerceIn(0f, 1f)
+                    val v = (if (editing) 1f else chromeFraction()).coerceIn(0f, 1f)
+                    val headerSlide = (headerHeight + RoundActionDefaults.SlideOvershoot).toPx()
+                    translationY = -headerSlide * (1f - v)
+                    alpha = v
                 }
                 .onSizeChanged { size ->
                     // The column carries the status-bar padding, so the measurement

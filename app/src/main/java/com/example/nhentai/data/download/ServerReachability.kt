@@ -47,7 +47,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class ServerReachability @Inject constructor(
-    okHttpClient: OkHttpClient,
+    @Named("baseHttp") baseClient: OkHttpClient,
+    @Named("mediaHttp") mediaClient: OkHttpClient,
     /**
      * The same base URL every other request uses.
      *
@@ -65,36 +66,22 @@ class ServerReachability @Inject constructor(
 ) {
 
     /**
-     * For the probe: proxy settings and timeouts, nothing else.
-     *
-     * Deliberately not `okHttpClient.newBuilder()`. That keeps the whole
-     * interceptor chain including the retry policy, which turns a five-second
-     * "is anything there?" into sixteen seconds of asking the same question.
-     *
-     * Only the two things that decide reachability are carried over: how to get
-     * out to the network (`proxy`, `proxySelector`) and how long to wait. Sharing
-     * the connection pool would be nice but cannot be done without the builder,
-     * and a probe is one request -- it does not need a warm pool.
+     * For the probe: derived from `@Named("baseHttp")` so it shares the
+     * connection pool, dispatcher, and proxy settings while carrying zero
+     * interceptors and disabling connection-failure retries.
      */
-    private val probeClient: OkHttpClient = OkHttpClient.Builder()
-        .proxy(okHttpClient.proxy)
-        .proxySelector(okHttpClient.proxySelector)
+    private val probeClient: OkHttpClient = baseClient.newBuilder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
 
     /**
-     * For page downloads: the app's chain, with shorter timeouts.
-     *
-     * `newBuilder()` is right here -- the retry interceptor earns its place when
-     * a single page fails, and the proxy settings have to match the API requests
-     * exactly. The connection timeout is the point: a proxy that is not listening
-     * refuses immediately, but a *dead route* to it hangs until the timeout
-     * expires, and the app-wide 30 seconds turns a missing proxy into half an
-     * hour of waiting across a gallery.
+     * For page downloads: derived from `@Named("mediaHttp")` with shorter
+     * timeouts so it keeps `User-Agent`, retry backoff, and the shared pool
+     * without attaching API credentials or polluting `RateLimitRegistry`.
      */
-    private val pageClient: OkHttpClient = okHttpClient.newBuilder()
+    private val pageClient: OkHttpClient = mediaClient.newBuilder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()

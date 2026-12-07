@@ -55,7 +55,7 @@ fun RoundActionButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    visibility: Float = 1f,
+    visibility: () -> Float = { 1f },
     topOffset: Dp = 0.dp,
     onHeightChanged: (Dp) -> Unit = {},
     /** Draws a small accent dot when the control has something to report. */
@@ -102,7 +102,7 @@ fun RoundActionButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    visibility: Float = 1f,
+    visibility: () -> Float = { 1f },
     topOffset: Dp = 0.dp,
     onHeightChanged: (Dp) -> Unit = {},
     showBadge: Boolean = false,
@@ -112,18 +112,15 @@ fun RoundActionButton(
 
     var measuredHeight by remember { mutableStateOf(0.dp) }
 
-    // A small overshoot sends it just past the screen edge so no sliver is left
-    // hanging under the status bar once it is fully hidden.
-    val slide = with(density) { (RoundActionDefaults.ButtonSize + RoundActionDefaults.SlideOvershoot).toPx() }
-    val translation = -slide * (1f - visibility.coerceIn(0f, 1f))
-
     Box(modifier = modifier.padding(top = topOffset)) {
         Surface(
             modifier = Modifier
                 .size(RoundActionDefaults.ButtonSize)
                 .graphicsLayer {
-                    translationY = translation
-                    alpha = visibility.coerceIn(0f, 1f)
+                    val v = visibility().coerceIn(0f, 1f)
+                    val slide = (RoundActionDefaults.ButtonSize + RoundActionDefaults.SlideOvershoot).toPx()
+                    translationY = -slide * (1f - v)
+                    alpha = v
                 }
                 .onSizeChanged { size ->
                     val height = with(density) { size.height.toDp() } + topOffset
@@ -167,7 +164,7 @@ fun RoundActionButton(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .graphicsLayer { alpha = visibility.coerceIn(0f, 1f) }
+                    .graphicsLayer { alpha = visibility().coerceIn(0f, 1f) }
                     .size(RoundActionDefaults.BadgeSize)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary),

@@ -42,9 +42,10 @@ internal class RetryBackoffInterceptor(
             val response = try {
                 chain.proceed(request)
             } catch (e: IOException) {
-                // A dropped connection is worth another go, but only for calls
-                // that cannot be double-applied.
-                if (!request.isIdempotent() || attempt >= maxAttempts) throw e
+                // Never log or back off when the caller has already cancelled the call.
+                if (chain.call().isCanceled() || !request.isIdempotent() || attempt >= maxAttempts) {
+                    throw e
+                }
                 val delay = backoffDelay(attempt)
                 onRetry(request, attempt, delay, "IO ${e.javaClass.simpleName}")
                 sleepOrThrow(chain, delay)
@@ -60,7 +61,8 @@ internal class RetryBackoffInterceptor(
             val retryAfterMillis = response.retryAfterMillis()
             val delay = retryAfterMillis ?: backoffDelay(attempt)
 
-            if (attempt >= maxAttempts ||
+            if (chain.call().isCanceled() ||
+                attempt >= maxAttempts ||
                 (retryAfterMillis != null && retryAfterMillis > MAX_RETRY_AFTER_MILLIS)
             ) {
                 // Out of attempts, or the server asked for a longer wait than a

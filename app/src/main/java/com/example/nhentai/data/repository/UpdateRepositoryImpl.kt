@@ -23,6 +23,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 
 /**
@@ -38,15 +39,11 @@ class UpdateRepositoryImpl @Inject constructor(
     private val api: UpdateApi,
     private val packageStore: UpdatePackageStore,
     /**
-     * The app's own client, so the download inherits the proxy configuration.
-     *
-     * This matters more than it looks: release assets are served from
-     * `objects.githubusercontent.com`, a different host from both the API and the
-     * image CDN. On a device that reaches the internet through a proxy, a client
-     * built without those settings times out on the download while the API call
-     * succeeds.
+     * Media HTTP client, inheriting the shared connection pool, proxy settings,
+     * `User-Agent`, and retry policy without attaching nhentai auth credentials
+     * or hitting nhentai's rate limiter on `objects.githubusercontent.com`.
      */
-    private val httpClient: OkHttpClient,
+    @param:Named("mediaHttp") private val httpClient: OkHttpClient,
 ) : UpdateRepository {
 
     override val currentVersionName: String = BuildConfig.VERSION_NAME
