@@ -17,16 +17,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -88,7 +86,7 @@ fun GalleryCard(
      */
     onLongClick: (() -> Unit)? = null,
 ) {
-    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val coordinatesHolder = remember { CoordinatesHolder() }
 
     val interaction = remember { MutableInteractionSource() }
 
@@ -106,7 +104,13 @@ fun GalleryCard(
                 // The gallery travels beside it for the same reason: the title it
                 // holds is what the card was showing a moment ago, and the detail
                 // screen can put it on screen before its own request returns.
-                onClick = { onClick(bounds, coverFile ?: gallery.thumbnailUrl, gallery) },
+                onClick = {
+                    val bounds = coordinatesHolder.value
+                        ?.takeIf { it.isAttached }
+                        ?.boundsInRoot()
+                        ?: Rect.Zero
+                    onClick(bounds, coverFile ?: gallery.thumbnailUrl, gallery)
+                },
                 onLongClick = onLongClick,
             ),
     ) {
@@ -138,9 +142,9 @@ fun GalleryCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .onGloballyPositioned { coordinates ->
-                    // Captured every layout pass; read synchronously on tap so the
-                    // value is always current even right after a scroll.
-                    bounds = coordinates.boundsInRoot()
+                    // Cache only the LayoutCoordinates reference during scroll; defer
+                    // root-bounds traversal until an actual tap occurs.
+                    coordinatesHolder.value = coordinates
                 },
         ) {
             if (showThumbnail) {
@@ -281,6 +285,10 @@ private fun LanguageBadge(
         // language name to keep screen readers meaningful.
         onTextLayout = {},
     )
+}
+
+private class CoordinatesHolder {
+    var value: LayoutCoordinates? = null
 }
 
 /** Always-dark scrim; independent of the theme because it sits on artwork. */

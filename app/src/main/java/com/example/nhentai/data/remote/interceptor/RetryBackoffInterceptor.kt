@@ -1,9 +1,14 @@
 package com.example.nhentai.data.remote.interceptor
 
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -31,6 +36,21 @@ internal class RetryBackoffInterceptor(
     private val onRetry: (request: Request, attempt: Int, delayMillis: Long, reason: String) -> Unit =
         { _, _, _, _ -> },
 ) : Interceptor {
+
+    private val pendingWaits = ConcurrentHashMap<Call, CountDownLatch>()
+
+    private val cancelListener = object : EventListener() {
+        override fun canceled(call: Call) {
+            pendingWaits[call]?.countDown()
+        }
+    }
+
+    /**
+     * Attach to [okhttp3.OkHttpClient.Builder.eventListenerFactory] so calls
+     * cancelled mid-backoff wake their waiting thread immediately instead of
+     * sleeping until the delay expires.
+     */
+    val eventListenerFactory: EventListener.Factory = EventListener.Factory { cancelListener }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -100,26 +120,27 @@ internal class RetryBackoffInterceptor(
     }
 
     /**
-     * Sleeps for [delayMillis], aborting early if the call is cancelled or its
-     * own timeout expires mid-wait.
+     * Sleeps for [delayMillis] using a per-call [CountDownLatch] that is counted
+     * down by [cancelListener] as soon as [Call.cancel] is invoked.
      */
     private fun sleepOrThrow(chain: Interceptor.Chain, delayMillis: Long) {
         val call = chain.call()
         if (call.isCanceled()) throw IOException("Call cancelled during backoff")
+        if (delayMillis <= 0L) return
 
-        // Sleep in slices so cancellation is noticed promptly instead of after
-        // the full delay.
-        var remaining = delayMillis
-        while (remaining > 0) {
+        val latch = CountDownLatch(1)
+        pendingWaits[call] = latch
+        try {
             if (call.isCanceled()) throw IOException("Call cancelled during backoff")
-            val slice = min(remaining, CANCEL_POLL_MILLIS)
             try {
-                Thread.sleep(slice)
+                latch.await(delayMillis, TimeUnit.MILLISECONDS)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IOException("Interrupted during backoff", e)
             }
-            remaining -= slice
+            if (call.isCanceled()) throw IOException("Call cancelled during backoff")
+        } finally {
+            pendingWaits.remove(call, latch)
         }
     }
 
@@ -146,6 +167,5 @@ internal class RetryBackoffInterceptor(
         const val DEFAULT_BASE_DELAY_MILLIS = 500L
         const val DEFAULT_MAX_DELAY_MILLIS = 30_000L
         const val MAX_RETRY_AFTER_MILLIS = 60_000L
-        const val CANCEL_POLL_MILLIS = 100L
     }
 }

@@ -1,8 +1,12 @@
 package com.example.nhentai.ui.feature.reader
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.os.PowerManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +53,12 @@ fun PagePrefetcher(
 ) {
     val context = LocalContext.current
     val settings by preferences.settings.collectAsStateWithLifecycle(initialValue = ReaderSettings())
+    val powerManager = remember(context) {
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
+    val connectivityManager = remember(context) {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
 
     // Prefetch only once scrolling has settled.
     //
@@ -79,7 +89,7 @@ fun PagePrefetcher(
     // read, so every change to the index re-emits -- and the effect itself stays
     // keyed without the index, which is what keeps it from restarting.
     val index by rememberUpdatedState(currentIndex)
-    LaunchedEffect(pages, settings, context) {
+    LaunchedEffect(pages, settings, context, powerManager, connectivityManager) {
         if (pages.isEmpty() || settings.prefetchPageCount <= 0) return@LaunchedEffect
 
         val imageLoader = SingletonImageLoader.get(context)
@@ -87,10 +97,17 @@ fun PagePrefetcher(
         snapshotFlow { index }
             .debounce(PREFETCH_DEBOUNCE_MS)
             .collectLatest { settledIndex ->
+                val effectivePrefetchCount = resolveEffectivePrefetchCount(
+                    configuredCount = settings.prefetchPageCount,
+                    powerManager = powerManager,
+                    connectivityManager = connectivityManager,
+                )
+                if (effectivePrefetchCount <= 0) return@collectLatest
+
                 // Only forward. Scrolling up is rarer, and prefetching both
                 // directions doubles the wasted traffic when the user closes the
                 // reader right away.
-                val range = (settledIndex + 1)..(settledIndex + settings.prefetchPageCount)
+                val range = (settledIndex + 1)..(settledIndex + effectivePrefetchCount)
 
                 android.util.Log.d(
                     "PagePrefetcher",
@@ -127,6 +144,19 @@ fun PagePrefetcher(
                 }
             }
     }
+}
+
+private fun resolveEffectivePrefetchCount(
+    configuredCount: Int,
+    powerManager: PowerManager?,
+    connectivityManager: ConnectivityManager?,
+): Int {
+    if (configuredCount <= 0) return 0
+    if (powerManager?.isPowerSaveMode == true) return 0
+    if (connectivityManager?.isActiveNetworkMetered == true) {
+        return configuredCount.coerceAtMost(1)
+    }
+    return configuredCount
 }
 
 /** Upper bound for a single prefetch batch before stale requests are disposed. */

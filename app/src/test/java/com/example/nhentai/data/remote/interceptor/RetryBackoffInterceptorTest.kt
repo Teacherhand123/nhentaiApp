@@ -11,8 +11,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
-import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /**
  * Verifies the retry policy: which failures are retried, how many times, and
@@ -37,16 +39,18 @@ class RetryBackoffInterceptorTest {
         maxAttempts: Int = 3,
         baseDelayMs: Long = 10,
         onRetry: (Int) -> Unit = {},
-    ): OkHttpClient = OkHttpClient.Builder()
-        .addInterceptor(
-            RetryBackoffInterceptor(
-                maxAttempts = maxAttempts,
-                baseDelayMillis = baseDelayMs,
-                maxDelayMillis = 1_000,
-                onRetry = { _, attempt, _, _ -> onRetry(attempt) },
-            ),
+    ): OkHttpClient {
+        val interceptor = RetryBackoffInterceptor(
+            maxAttempts = maxAttempts,
+            baseDelayMillis = baseDelayMs,
+            maxDelayMillis = 1_000,
+            onRetry = { _, attempt, _, _ -> onRetry(attempt) },
         )
-        .build()
+        return OkHttpClient.Builder()
+            .eventListenerFactory(interceptor.eventListenerFactory)
+            .addInterceptor(interceptor)
+            .build()
+    }
 
     private fun request(path: String, method: String = "GET") = Request.Builder()
         .url(server.url(path))
@@ -240,5 +244,105 @@ class RetryBackoffInterceptorTest {
 
         assertTrue("expected an IOException for cancelled call", thrown != null)
         assertEquals("cancelled call must not invoke onRetry", 0, retries)
+    }
+
+    @Test
+    fun `cancelling call mid-backoff aborts sleep immediately`() {
+        // Server demands a 30-second Retry-After; cancelling mid-backoff must wake
+        // the waiting latch immediately rather than sleeping out the 30s delay.
+        server.enqueue(
+            MockResponse().setResponseCode(429).setHeader("Retry-After", "30"),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+
+        val enteredBackoff = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val thrown = AtomicReference<Throwable?>()
+
+        val call = client(
+            maxAttempts = 3,
+            onRetry = { enteredBackoff.countDown() },
+        ).newCall(request("/api/v2/galleries"))
+
+        thread(name = "backoff-cancel-test") {
+            try {
+                call.execute().close()
+            } catch (t: Throwable) {
+                thrown.set(t)
+            } finally {
+                finished.countDown()
+            }
+        }
+
+        assertTrue("call should enter backoff", enteredBackoff.await(2, TimeUnit.SECONDS))
+        // Let the worker thread park on the CountDownLatch before cancelling.
+        Thread.sleep(25)
+
+        val cancelStart = System.nanoTime()
+        call.cancel()
+        assertTrue("cancelled call should return promptly", finished.await(2, TimeUnit.SECONDS))
+        val cancelToExitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelStart)
+
+        assertTrue("expected an IOException when cancelled mid-backoff", thrown.get() is IOException)
+        assertEquals("cancelled call must not send a retry request", 1, server.requestCount)
+        assertTrue(
+            "expected immediate wake-up on cancel, took ${cancelToExitMs}ms",
+            cancelToExitMs < 1_000,
+        )
+    }
+
+    @Test
+    fun `cancelling one call mid-backoff does not wake another concurrent call`() {
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "30"))
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "1"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+
+        val bothInBackoff = CountDownLatch(2)
+        val callAFinished = CountDownLatch(1)
+        val callAThrown = AtomicReference<Throwable?>()
+        val callBCode = AtomicReference<Int?>()
+
+        val sharedClient = client(
+            maxAttempts = 3,
+            onRetry = { bothInBackoff.countDown() },
+        )
+
+        val callA = sharedClient.newCall(request("/api/v2/call-a"))
+        val callB = sharedClient.newCall(request("/api/v2/call-b"))
+
+        val threadA = thread(name = "backoff-call-a") {
+            try {
+                callA.execute().close()
+            } catch (t: Throwable) {
+                callAThrown.set(t)
+            } finally {
+                callAFinished.countDown()
+            }
+        }
+
+        val startB = System.nanoTime()
+        var elapsedBMs = 0L
+        val threadB = thread(name = "backoff-call-b") {
+            callB.execute().use { resp ->
+                callBCode.set(resp.code)
+            }
+            elapsedBMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startB)
+        }
+
+        assertTrue("both calls should enter backoff", bothInBackoff.await(2, TimeUnit.SECONDS))
+        Thread.sleep(25)
+
+        callA.cancel()
+        assertTrue("call A should abort immediately", callAFinished.await(1, TimeUnit.SECONDS))
+        assertTrue("call A should throw IOException", callAThrown.get() is IOException)
+
+        threadA.join(1_000)
+        threadB.join(3_000)
+
+        assertEquals("call B should still complete after its own backoff", 200, callBCode.get())
+        assertTrue(
+            "call B must honour its 1s Retry-After even after call A was cancelled, elapsed ${elapsedBMs}ms",
+            elapsedBMs >= 850,
+        )
     }
 }

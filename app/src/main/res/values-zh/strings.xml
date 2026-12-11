@@ -104,6 +104,8 @@
     <!-- Reader -->
     <string name="reader_cd_page_number">第 %1$d 页</string>
     <string name="reader_err_download_gone">这个下载已被删除</string>
+    <string name="reader_page_load_failed">图片加载失败</string>
+    <string name="reader_page_tap_to_retry">点击重新加载</string>
 
     <!-- Search -->
     <string name="search_syntax_title">搜索语法</string>
@@ -227,6 +229,8 @@
     <string name="storage_limit_desc_unlimited">不设上限。应用会一直增长，直到设备空间耗尽。</string>
     <string name="storage_limit_desc_over">当前已用 %1$s，超出此上限。新的下载将被拒绝。</string>
     <string name="storage_limit_desc_using">已使用 %1$s，共 %2$s。</string>
+    <string name="storage_pause_low_battery_title">低电量时暂停下载</string>
+    <string name="storage_pause_low_battery_desc">电量较低时暂缓开始队列中的下载任务。</string>
     <string name="storage_downloads_title">下载</string>
     <string name="storage_downloads_empty">没有保存任何可离线阅读的内容。</string>
     <string name="storage_image_cache_title">图片缓存</string>

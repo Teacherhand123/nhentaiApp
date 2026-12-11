@@ -34,6 +34,8 @@ data class StorageUiState(
     val trackedProgressCount: Int = 0,
     /** The cap the user has chosen, or [StorageLimit.Unlimited]. */
     val limit: StorageLimit = StorageLimit.Default,
+    /** Whether background downloads pause when the battery is low. */
+    val pauseDownloadsOnLowBattery: Boolean = false,
     /** True while a measurement or a clear is running. */
     val isBusy: Boolean = false,
 ) {
@@ -85,7 +87,13 @@ class StorageViewModel @Inject constructor(
     private fun readLimit() {
         viewModelScope.launch {
             val limit = storagePreferences.currentLimit()
-            _uiState.update { it.copy(limit = limit) }
+            val pauseOnLowBattery = storagePreferences.currentPauseDownloadsOnLowBattery()
+            _uiState.update {
+                it.copy(
+                    limit = limit,
+                    pauseDownloadsOnLowBattery = pauseOnLowBattery,
+                )
+            }
         }
     }
 
@@ -113,6 +121,7 @@ class StorageViewModel @Inject constructor(
                 SingletonImageLoader.get(context).diskCache?.size ?: 0L
             }
             val limit = storagePreferences.currentLimit()
+            val pauseOnLowBattery = storagePreferences.currentPauseDownloadsOnLowBattery()
 
             _uiState.update {
                 it.copy(
@@ -121,9 +130,18 @@ class StorageViewModel @Inject constructor(
                     imageCacheBytes = imageBytes,
                     trackedProgressCount = progressCount,
                     limit = limit,
+                    pauseDownloadsOnLowBattery = pauseOnLowBattery,
                     isBusy = false,
                 )
             }
+        }
+    }
+
+    /** Toggles whether queued downloads require battery not to be low. */
+    fun setPauseDownloadsOnLowBattery(enabled: Boolean) {
+        viewModelScope.launch {
+            storagePreferences.setPauseDownloadsOnLowBattery(enabled)
+            _uiState.update { it.copy(pauseDownloadsOnLowBattery = enabled) }
         }
     }
 

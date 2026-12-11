@@ -1,5 +1,6 @@
 package com.example.nhentai.ui.feature.reader
 
+import android.graphics.BitmapFactory
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 
 /**
@@ -151,21 +153,21 @@ class ReaderViewModel @Inject constructor(
     /**
      * Opens a gallery that is on disk, without contacting the server.
      *
-     * Page dimensions are the one thing the files cannot supply -- they come from
-     * the API response -- so pages opened this way fall back to the reader's
-     * default aspect ratio until each image decodes. The alternative would be a
-     * request whose only purpose is nicer placeholder heights, on a screen whose
-     * whole point is working without one.
+     * Image dimensions are read from each file's header on [Dispatchers.IO] via
+     * `inJustDecodeBounds`, allocating no pixel memory while still giving the
+     * pager exact slot aspect ratios before decoding begins.
      */
-    private suspend fun loadFromDisk(onDisk: Map<Int, java.io.File>) {
-        val pages = onDisk.toSortedMap().map { (number, file) ->
-            ReaderPage(
-                number = number,
-                source = file,
-                // Zero means "not known"; the composable uses its default ratio.
-                width = 0,
-                height = 0,
-            )
+    private suspend fun loadFromDisk(onDisk: Map<Int, File>) {
+        val pages = withContext(Dispatchers.IO) {
+            onDisk.toSortedMap().map { (number, file) ->
+                val (width, height) = decodeImageBounds(file)
+                ReaderPage(
+                    number = number,
+                    source = file,
+                    width = width,
+                    height = height,
+                )
+            }
         }
 
         _uiState.update {
@@ -177,6 +179,14 @@ class ReaderViewModel @Inject constructor(
                 error = null,
             )
         }
+    }
+
+    private fun decodeImageBounds(file: File): Pair<Int, Int> {
+        val options = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        BitmapFactory.decodeFile(file.absolutePath, options)
+        return options.outWidth.coerceAtLeast(0) to options.outHeight.coerceAtLeast(0)
     }
 
     /**

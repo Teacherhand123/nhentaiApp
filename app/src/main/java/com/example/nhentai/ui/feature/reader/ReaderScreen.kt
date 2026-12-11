@@ -1,26 +1,37 @@
 package com.example.nhentai.ui.feature.reader
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import android.app.Activity
@@ -29,7 +40,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -40,6 +53,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -58,6 +73,9 @@ import kotlin.math.abs
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.decode.DataSource
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.nhentai.R
@@ -271,13 +289,12 @@ private fun ReaderContent(
      * scale-induced overflow) a drag of the same length moves the content the same
      * distance in either direction.
      */
-    fun clampOffset(raw: Offset): Offset {
-        val currentScale = scaleState.floatValue
+    fun clampOffset(raw: Offset, scale: Float = scaleState.floatValue): Offset {
         val size = containerSizeState.value
-        if (currentScale <= 1f || size.width == 0 || size.height == 0) return Offset.Zero
+        if (scale <= 1f || size.width == 0 || size.height == 0) return Offset.Zero
 
-        val slackX = size.width * (currentScale - 1f) / 2f
-        val slackY = size.height * (currentScale - 1f) / 2f
+        val slackX = size.width * (scale - 1f) / 2f
+        val slackY = size.height * (scale - 1f) / 2f
         return Offset(
             raw.x.coerceIn(-slackX, slackX),
             raw.y.coerceIn(-slackY, slackY),
@@ -294,18 +311,13 @@ private fun ReaderContent(
                     // change, without recomposing this subtree.
                     //
                     // The scale is applied around the layer's centre (the default
-                    // transform origin). `translationX/Y` are in the layer's *own*
-                    // coordinate space, and that space is scaled -- so a translation
-                    // of N px lands N * scale px on screen. `offsetState` holds the
-                    // figure in screen pixels, which is what the user's finger
-                    // produced, so it has to be divided back out here. Without this
-                    // the content slides further than the finger moved, and by an
-                    // amount that changes with the zoom level.
+                    // transform origin), and `translationX/Y` are applied after
+                    // scaling in screen pixels -- matching `offsetState` directly.
                     val s = scaleState.floatValue
                     scaleX = s
                     scaleY = s
-                    translationX = offsetState.value.x / s
-                    translationY = offsetState.value.y / s
+                    translationX = offsetState.value.x
+                    translationY = offsetState.value.y
                 }
                 // Gesture split between scrolling and zooming.
                 //
@@ -361,16 +373,38 @@ private fun ReaderContent(
                                     }
 
                                     if (pastTouchSlop) {
-                                        val nextScale = (scaleState.floatValue * zoomChange)
+                                        val oldScale = scaleState.floatValue
+                                        val nextScale = (oldScale * zoomChange)
                                             .coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                        val effectiveZoom = if (oldScale > 0f) {
+                                            nextScale / oldScale
+                                        } else {
+                                            1f
+                                        }
+                                        val sizePx = containerSizeState.value
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val rawOffset = if (
+                                            centroid != Offset.Unspecified &&
+                                            sizePx.width > 0 &&
+                                            sizePx.height > 0
+                                        ) {
+                                            val center = Offset(
+                                                x = sizePx.width / 2f,
+                                                y = sizePx.height / 2f,
+                                            )
+                                            offsetState.value * effectiveZoom +
+                                                panChange * effectiveZoom +
+                                                (centroid - center) * (1f - effectiveZoom)
+                                        } else {
+                                            offsetState.value * effectiveZoom + panChange
+                                        }
+
                                         scaleState.floatValue = nextScale
-                                        offsetState.value = clampOffset(
-                                            if (nextScale <= 1f) {
-                                                Offset.Zero
-                                            } else {
-                                                offsetState.value + panChange
-                                            },
-                                        )
+                                        offsetState.value = if (nextScale <= 1f) {
+                                            Offset.Zero
+                                        } else {
+                                            clampOffset(rawOffset, nextScale)
+                                        }
                                         // Consume so the list underneath cannot also
                                         // treat this drag as a scroll.
                                         event.changes.forEach { it.consume() }
@@ -401,6 +435,7 @@ private fun ReaderContent(
                 ) { page ->
                     ReaderPageContent(
                         page = page,
+                        dimEnabled = state.dimEnabled,
                         onTap = onToggleImmersive,
                     )
                 }
@@ -418,24 +453,6 @@ private fun ReaderContent(
             PageIndicator(
                 label = state.pageLabel,
                 modifier = Modifier.padding(bottom = 24.dp),
-            )
-        }
-
-        // The dim mask, above the artwork but below the chrome.
-        //
-        // Placed after the content Box and before the page indicator so the
-        // indicator keeps its full contrast: dimming the one piece of text on
-        // screen would make the reader darker but not more readable. The mask
-        // covers the viewport rather than each page, so zooming and panning do
-        // not open an undimmed strip at the edges -- the page is clipped to a
-        // solid black canvas anyway, so there is nothing there to preserve.
-        if (state.dimEnabled) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // No pointer input: a tap has to reach the page underneath,
-                    // or immersive mode could not be toggled while dimmed.
-                    .background(Color.Black.copy(alpha = DIM_ALPHA)),
             )
         }
     }
@@ -456,44 +473,172 @@ private fun ReaderContent(
 @Composable
 private fun ReaderPageContent(
     page: ReaderPage,
+    dimEnabled: Boolean,
     onTap: () -> Unit,
 ) {
     val context = LocalContext.current
-    // Decode at screen width, not at the source resolution. nhentai pages are
-    // ~1600 px wide, which as ARGB_8888 costs ~11 MB per page; left uncapped that
-    // fills the memory cache in a handful of pages and turns every scroll into a
-    // GC pause. Requesting an explicit size makes Coil downsample during decode,
-    // so one page costs ~3 MB at this screen's width instead.
-    val decodeWidthPx = with(LocalDensity.current) {
-        LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    // Bound both width (screen width) and height (2x screen height, capped at
+    // MAX_DECODE_HEIGHT_PX) so normal pages decode at full screen width while
+    // ultra-tall webtoon strips do not blow past the 25% heap memory cache or
+    // hardware texture limits.
+    val decodeWidthPx = with(density) {
+        configuration.screenWidthDp.dp.roundToPx()
+    }
+    val maxDecodeHeightPx = with(density) {
+        (configuration.screenHeightDp * 2).dp.roundToPx()
+            .coerceIn(decodeWidthPx, MAX_DECODE_HEIGHT_PX)
     }
 
-    AsyncImage(
-        model = ImageRequest.Builder(context)
-            // Either a downloaded File or the network URL; see [ReaderPage.source].
-            .data(page.source)
-            .size(decodeWidthPx)
-            .crossfade(true)
-            .build(),
-        contentDescription = stringResource(R.string.reader_cd_page_number, page.number),
-        // Fit, not FillWidth: the box already has the page's exact proportions,
-        // so Fit maps the bitmap onto it 1:1 with no cropping. FillWidth would
-        // still work here, but Fit is the honest description of what happens and
-        // stays correct if the box ratio is ever slightly off.
-        contentScale = ContentScale.Fit,
+    var retryAttempt by remember(page.number, page.source) { mutableIntStateOf(0) }
+    var loadState by remember(page.number, page.source, retryAttempt) {
+        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+    }
+    var skipEntranceAnim by remember(page.number, page.source, retryAttempt) {
+        mutableStateOf(false)
+    }
+
+    val isLoaded = loadState is AsyncImagePainter.State.Success
+    val isError = loadState is AsyncImagePainter.State.Error
+
+    // Lightweight GPU RenderNode alpha fade-in (no recomposition, no offscreen
+    // blend buffer). Pages already warm in memory cache appear immediately.
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (isLoaded) 1f else 0f,
+        animationSpec = if (skipEntranceAnim) {
+            snap()
+        } else {
+            tween(durationMillis = PAGE_ENTRANCE_DURATION_MS, easing = FastOutSlowInEasing)
+        },
+        label = "readerPageEntranceAlpha",
+    )
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(wordAspectRatio(page))
-            .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { onTap() })
+            .background(PAGE_PLACEHOLDER_COLOR)
+            .pointerInput(isError) {
+                detectTapGestures(
+                    onTap = {
+                        if (isError) {
+                            retryAttempt++
+                        } else {
+                            onTap()
+                        }
+                    },
+                )
             },
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        key(retryAttempt) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    // Either a downloaded File or the network URL; see [ReaderPage.source].
+                    .data(page.source)
+                    .size(decodeWidthPx, maxDecodeHeightPx)
+                    .apply {
+                        if (retryAttempt > 0) {
+                            // Bypass any stale disk cache read on manual retry while still
+                            // saving the newly fetched image to disk.
+                            diskCachePolicy(CachePolicy.WRITE_ONLY)
+                        }
+                    }
+                    // Explicitly disable Coil's drawable crossfade; entrance fade is handled
+                    // by the single-pass RenderNode graphicsLayer alpha above.
+                    .crossfade(0)
+                    .build(),
+                contentDescription = stringResource(R.string.reader_cd_page_number, page.number),
+                // Fit, not FillWidth: the box already has the page's exact proportions,
+                // so Fit maps the bitmap onto it 1:1 with no cropping.
+                contentScale = ContentScale.Fit,
+                // Apply dimming in the image draw pass itself rather than overlaying a
+                // full-screen translucent Box, eliminating a full-viewport overdraw layer.
+                colorFilter = if (dimEnabled) DimColorFilter else null,
+                onState = { state ->
+                    loadState = state
+                    if (state is AsyncImagePainter.State.Success) {
+                        skipEntranceAnim = state.result.dataSource == DataSource.MEMORY_CACHE
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = imageAlpha
+                    },
+            )
+        }
+
+        when {
+            isError -> {
+                PageLoadErrorPrompt(
+                    onRetry = { retryAttempt++ },
+                )
+            }
+
+            !isLoaded -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    strokeWidth = 2.5.dp,
+                    color = Color.White.copy(alpha = 0.55f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageLoadErrorPrompt(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onRetry)
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = stringResource(R.string.reader_page_tap_to_retry),
+                tint = Color.White,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.reader_page_load_failed),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.88f),
+        )
+
+        Text(
+            text = stringResource(R.string.reader_page_tap_to_retry),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.6f),
+        )
+    }
 }
 
 /** Zoom limits for a page. */
 private const val MIN_ZOOM = 1f
 private const val MAX_ZOOM = 3f
+
+/** Duration of the GPU alpha fade-in when a page finishes decoding. */
+private const val PAGE_ENTRANCE_DURATION_MS = 220
+
+/** Subtle dark surface for un-decoded or failed page slots against the black canvas. */
+private val PAGE_PLACEHOLDER_COLOR = Color(0xFF111111)
 
 /**
  * Opacity of the dim mask drawn over the artwork, when enabled.
@@ -506,6 +651,21 @@ private const val MAX_ZOOM = 3f
  * would mean the choice has to be made in the dark it exists for.
  */
 private const val DIM_ALPHA = 0.45f
+
+/** Upper decode height bound to prevent ultra-tall strips from evicting the memory cache. */
+private const val MAX_DECODE_HEIGHT_PX = 4096
+
+/** Single-pass RGB attenuation equivalent to compositing a [DIM_ALPHA] black scrim. */
+private val DimColorFilter: ColorFilter = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            1f - DIM_ALPHA, 0f, 0f, 0f, 0f,
+            0f, 1f - DIM_ALPHA, 0f, 0f, 0f,
+            0f, 0f, 1f - DIM_ALPHA, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
 
 /**
  * Width-to-height ratio, as `Modifier.aspectRatio` expects it.

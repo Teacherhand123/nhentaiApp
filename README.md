@@ -15,10 +15,10 @@
 - **首页信息流**：显式分页（底栏与分页条联动），支持语言、页数、上传时间（`3 天` / `3 个月` / `6 个月`）与排序四项持久化筛选。
 - **搜索**：内置语法高亮与本地校验，仅在提交时发起请求；支持防抖标签前缀联想（300 ms 防抖 + 32 条缓存）、可删减查询胶囊，以及可选的首页筛选继承（手打同名字段自动覆盖面板整组）。
 - **详情页**：分组标签、页面缩略图预览、相关作品、列表与详情之间的共享封面转场（含分页栏遮挡裁剪）、长按复制标题，以及长按进入多标签组合搜索。
-- **阅读器**：连续纵向滚动、双指缩放、0–3 页磁盘预取（150 ms 滚动停稳后触发）、关闭时自动保存阅读进度（100 条 LRU，前 3 页不误记），以及点击切换沉浸模式。
-- **离线下载**：按作品粒度后台任务逐页下载，全局限流防 429，支持断点续传与纯离线浏览。
+- **阅读器**：连续纵向滚动、围绕手势中心双指缩放、单页加载失败点击重试、0–3 页自适应磁盘预取（150 ms 滚动停稳后触发，省电模式暂停、计费网络上限 1 页）、离线阅读自动解析图片头宽高比、单通道 `ColorMatrix` 暗角护眼、关闭时自动保存阅读进度（100 条 LRU，前 3 页不误记），以及点击切换沉浸模式。
+- **离线下载**：按作品粒度后台任务逐页下载，全局限流防 429，支持断点续传、可选低电量自动暂停下载与纯离线浏览。
 - **账号功能**：支持登录、收藏夹（含爱心中空放大镜搜索与胶囊过滤）、设备会话管理与 API Key 管理。
-- **设置与更新**：二级分区导航，支持主题色、明暗模式、存储上限与缓存清理、中英界面语言即时切换，以及手动检查 GitHub Release 更新与包安装。
+- **设置与更新**：二级分区导航，支持主题色、纯黑 OLED 中性暗色与明暗模式、存储上限与低电量暂停下载、缓存清理、中英界面语言即时切换，以及手动检查 GitHub Release 更新与包安装。
 - **统一通知与加载态**：全局顶部胶囊横幅（`TopBannerHost`）统一播报各页面与下载状态；网格与详情页采用延迟 200 ms 出现的无流光骨架占位。
 
 底栏顺序：首页 → 收藏 → 下载 → 设置。
@@ -76,10 +76,11 @@ di/         Hilt 依赖注入模块
 
 单 Activity + Jetpack Compose + `ViewModel`/`StateFlow` + Hilt + Coil 3 + Retrofit + kotlinx.serialization + WorkManager + Preferences DataStore（不使用 SQLite/Room）。
 
-- **网络客户端分层**：共享 `@Named("baseHttp")` 底层连接池与系统代理配置；API 客户端附加认证、Token 刷新、分端点限流与退避重试；非 API 客户端 `@Named("mediaHttp")`（图片 CDN、页面下载、GitHub 更新）共享连接池与重试策略，避免泄露 nhentai 凭证或污染 API 限流计数。
-- **退避与限流策略**：`RetryBackoffInterceptor` 对 `429` 遵守 `Retry-After`、对 `5xx`/IO 异常做抖动指数退避，且在请求已取消时直接退出不重试、不打印无效日志；`RateLimitInterceptor` 对超出 8 秒等待上限的已耗尽额度直接放行交由服务端裁决，避免在弱代理下卡死 UI。
+- **网络客户端分层**：共享 `@Named("baseHttp")` 底层连接池（`ConnectionPool(5, 75s)`）与系统代理配置；API 客户端附加认证、Token 刷新、分端点限流与退避重试；非 API 客户端 `@Named("mediaHttp")`（图片 CDN、页面下载、GitHub 更新）共享连接池与重试策略，避免泄露 nhentai 凭证或污染 API 限流计数。
+- **退避与限流策略**：`RetryBackoffInterceptor` 对 `429` 遵守 `Retry-After`、对 `5xx`/IO 异常做抖动指数退避，并通过 OkHttp `EventListener.canceled` 绑定每请求 `CountDownLatch`，在请求取消时即时唤醒退出；`RateLimitInterceptor` 对超出 8 秒等待上限的已耗尽额度直接放行交由服务端裁决，避免在弱代理下卡死 UI。
 - **信息流路由**：`/api/v2/galleries` 会忽略 `sort` 与查询词，因此仅完全无筛选且默认排序时走列表端点，其余筛选条件（包括仅选排序）统一路由至 `/api/v2/search`；`/galleries` 每页 60 条，`/search` 固定每页 25 条。
-- **下载引擎**：每个画廊对应一个 `MangaDownloadWorker`，进程内全局共享 `Semaphore(2)` 与 `TokenBucket(2 req/s)` 防止并发多开击穿代理或触发 CDN `429`；下载前及异常时通过 `ServerReachability`（5s 连接超时）快速识别死代理，连续 5 页失败即熔断保存半成品元数据并停止，避免后台无效重试；临时文件写为 `.part` 后原子重命名。
+- **下载引擎**：每个画廊对应一个 `MangaDownloadWorker`，进程内全局共享 `Semaphore(2)` 与 `TokenBucket(2 req/s)` 防止并发多开击穿代理或触发 CDN `429`；支持配置低电量暂停（`setRequiresBatteryNotLow`），且仅在界面存在活跃观察者时上报进度，降低后台 IPC 开销；下载前及异常时通过 `ServerReachability`（5s 连接超时）快速识别死代理，连续 5 页失败即熔断保存半成品元数据并停止；临时文件写为 `.part` 后原子重命名。
+- **冷启动与内存边界**：`AppStartup` 仅在具备 `NET_CAPABILITY_VALIDATED` 网络时刷新用户状态，并将存储配额巡检延后 3.5 秒执行以避免阻塞首帧渲染；阅读器按屏幕宽度与 `min(2× 屏高, 4096 px)` 限制超长条漫解码尺寸，离线阅读通过 `inJustDecodeBounds` 读取图片头比例避免占位跳变，暗角模式直接通过 `ColorMatrix` 单通道绘制以消除全屏过绘。
 - **应用内本地化**：通过同时覆盖 `LocalConfiguration` 与 `LocalResources`（保留承载 `Activity` 的 `LocalContext` 以兼容 `hiltViewModel()`）实现中英实时切换；画廊标题、标签与评论等 API 原文永不翻译。
 - **应用内更新**：通过独立 Retrofit 请求 GitHub Releases 并以语义化版本比对 `tag_name` 与 `BuildConfig.VERSION_NAME`；检查前先校验 `canRequestPackageInstalls()`，安装包通过 `FileProvider` 拉起系统安装器并在下次启动时清理。
 

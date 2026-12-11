@@ -160,15 +160,17 @@ class MangaDownloadWorker @AssistedInject constructor(
         // it would sit on an indeterminate spinner for the whole transfer. The
         // page count, the title and how much is already on disk are all known at
         // this point, so they are reported through the work info.
-        setProgress(
-            progressData(
-                galleryId = galleryId,
-                pageCount = detail.pages.size,
-                downloadedPages = detail.pages.size - missing.size,
-                title = detail.prettyTitle,
-                thumbnailUrl = detail.thumbnailUrl,
-            ),
-        )
+        if (events.hasActiveObservers) {
+            setProgress(
+                progressData(
+                    galleryId = galleryId,
+                    pageCount = detail.pages.size,
+                    downloadedPages = detail.pages.size - missing.size,
+                    title = detail.prettyTitle,
+                    thumbnailUrl = detail.thumbnailUrl,
+                ),
+            )
+        }
 
         // Record the gallery *before* downloading any of it.
         //
@@ -399,7 +401,7 @@ class MangaDownloadWorker @AssistedInject constructor(
                                 // never lags more than one window behind, and the
                                 // completion path publishes the final figure
                                 // regardless.
-                                if (shouldPublishProgress()) {
+                                if (events.hasActiveObservers && shouldPublishProgress()) {
                                     setProgress(
                                         progressData(
                                             galleryId = galleryId,

@@ -15,7 +15,7 @@ val PinkContainerDark = Color(0xFF8E0035)
 val PinkOnContainerDark = Color(0xFFFFD9E0)
 
 val NeutralSurfaceLight = Color(0xFFFFFBFF)
-val NeutralSurfaceDark = Color(0xFF1A1113)
+val NeutralSurfaceDark = Color(0xFF000000)
 
 /**
  * Error colours.

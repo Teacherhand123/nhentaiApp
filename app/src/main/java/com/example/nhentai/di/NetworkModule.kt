@@ -17,6 +17,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -37,6 +38,8 @@ import javax.inject.Singleton
 object NetworkModule {
 
     private const val TIMEOUT_SECONDS = 30L
+    private const val CONNECTION_POOL_MAX_IDLE = 5
+    private const val CONNECTION_POOL_KEEP_ALIVE_SECONDS = 75L
 
     @Provides
     @Singleton
@@ -61,14 +64,13 @@ object NetworkModule {
         }
     }
 
-    private fun createRetryBackoffInterceptor(): RetryBackoffInterceptor =
-        RetryBackoffInterceptor { request, attempt, delayMs, reason ->
-            Log.d(
-                "RetryBackoff",
-                "retry $attempt ${request.method} ${request.url.encodedPath} " +
-                    "in ${delayMs}ms ($reason)",
-            )
-        }
+    private val retryBackoffInterceptor = RetryBackoffInterceptor { request, attempt, delayMs, reason ->
+        Log.d(
+            "RetryBackoff",
+            "retry $attempt ${request.method} ${request.url.encodedPath} " +
+                "in ${delayMs}ms ($reason)",
+        )
+    }
 
     /**
      * Shared root HTTP client owning the connection pool, dispatcher, timeouts,
@@ -80,6 +82,14 @@ object NetworkModule {
     @Singleton
     @Named("baseHttp")
     fun provideBaseOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(
+            ConnectionPool(
+                maxIdleConnections = CONNECTION_POOL_MAX_IDLE,
+                keepAliveDuration = CONNECTION_POOL_KEEP_ALIVE_SECONDS,
+                timeUnit = TimeUnit.SECONDS,
+            ),
+        )
+        .eventListenerFactory(retryBackoffInterceptor.eventListenerFactory)
         .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -110,7 +120,7 @@ object NetworkModule {
             }
             chain.proceed(request)
         }
-        .addInterceptor(createRetryBackoffInterceptor())
+        .addInterceptor(retryBackoffInterceptor)
         .addInterceptor(createLoggingInterceptor())
         .build()
 
@@ -172,7 +182,7 @@ object NetworkModule {
             )
             // Innermost of the three: retries the actual network call with
             // backoff, including honouring `Retry-After` on 429.
-            .addInterceptor(createRetryBackoffInterceptor())
+            .addInterceptor(retryBackoffInterceptor)
             .addInterceptor(createLoggingInterceptor())
             .build()
     }

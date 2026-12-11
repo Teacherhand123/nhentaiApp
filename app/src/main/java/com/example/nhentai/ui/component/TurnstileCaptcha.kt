@@ -10,11 +10,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * Renders a Cloudflare Turnstile widget and reports the token it produces.
@@ -62,14 +67,43 @@ fun TurnstileCaptcha(
         )
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
     DisposableEffect(Unit) {
         onDispose { bridge.detach() }
+    }
+
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val currentWebView = webViewRef ?: return@DisposableEffect onDispose {}
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            currentWebView.onPause()
+            currentWebView.pauseTimers()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    currentWebView.onPause()
+                    currentWebView.pauseTimers()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    currentWebView.onResume()
+                    currentWebView.resumeTimers()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     AndroidView(
         modifier = modifier.height(CAPTCHA_HEIGHT),
         factory = { context ->
             WebView(context).apply {
+                webViewRef = this
                 @SuppressLint("SetJavaScriptEnabled")
                 settings.apply {
                     javaScriptEnabled = true
@@ -104,13 +138,20 @@ fun TurnstileCaptcha(
                     "UTF-8",
                     null,
                 )
+                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    onPause()
+                    pauseTimers()
+                }
             }
         },
         onRelease = { webView ->
             // WebView leaks its native side unless explicitly destroyed, and it
-            // must be detached from the hierarchy first.
+            // must be detached from the hierarchy first. Restore timers before
+            // destroying so a background teardown cannot leave global JS timers
+            // suspended across the process.
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.removeJavascriptInterface(BRIDGE_NAME)
+            webView.resumeTimers()
             webView.destroy()
         },
     )

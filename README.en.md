@@ -22,16 +22,20 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
 - **Gallery detail**: Grouped tags, page thumbnail strip, related galleries, shared
   cover transition with `PageBar` occlusion clipping, long-press title copy, and
   long-press multi-tag search.
-- **Reader**: Continuous vertical scroll, pinch-to-zoom, 0–3 page disk-only prefetch
-  after 150 ms scroll settle, saved reading progress on close (100-entry LRU; pages 1–3
-  ignored on longer galleries), and tap-to-toggle immersive mode.
+- **Reader**: Continuous vertical scroll, centroid-anchored pinch-to-zoom, tap-to-reload on
+  failed pages, 0–3 page adaptive disk-only prefetch after 150 ms scroll settle (paused in
+  battery saver, capped at 1 page on metered networks), offline header-only aspect ratio
+  probing (`inJustDecodeBounds`), single-pass `ColorMatrix` dimming, saved reading
+  progress on close (100-entry LRU; pages 1–3 ignored on longer galleries), and
+  tap-to-toggle immersive mode.
 - **Downloads**: Per-gallery background workers fetching pages individually with shared
-  global throttling, resumable partial downloads, and full offline reading.
+  global throttling, resumable partial downloads, optional low-battery pause
+  (`setRequiresBatteryNotLow`), and full offline reading.
 - **Account**: Sign-in, favourites (with cutout heart-lens search and query capsules),
   active session management, and API keys.
-- **Settings & updates**: Two-level settings for theme colour, light/dark mode, storage
-  cap and cache cleanup, instant EN/ZH UI language toggle, and manual GitHub Release
-  update checks.
+- **Settings & updates**: Two-level settings for theme colour, pure-black OLED neutral
+  dark and light/dark mode, storage cap, low-battery download pause and cache cleanup,
+  instant EN/ZH UI language toggle, and manual GitHub Release update checks.
 - **Unified notices & skeletons**: App-wide top capsule banners (`TopBannerHost`) and
   shimmer-free skeleton placeholders delayed by 200 ms.
 
@@ -100,23 +104,32 @@ di/         Hilt modules
 Single-activity Compose app using `ViewModel` + `StateFlow`, Hilt, Coil 3, Retrofit +
 kotlinx.serialization, WorkManager, and Preferences DataStore (no SQLite/Room database).
 
-- **Split OkHttp stack**: `@Named("baseHttp")` owns the shared connection pool,
+- **Split OkHttp stack**: `@Named("baseHttp")` owns the shared `ConnectionPool(5, 75s)`,
   dispatcher, and system proxy settings. The API client adds auth, token refresh,
   per-endpoint rate limiting, and backoff retries; `@Named("mediaHttp")` (image CDNs,
   page downloads, GitHub updates) reuses the pool and retry policy without leaking
   nhentai auth headers or polluting API rate-limit budgets.
 - **Backoff & rate limiting**: `RetryBackoffInterceptor` honours `Retry-After` on
-  `429`, backs off with jitter on `5xx`/IO failures, and immediately aborts without
-  logging or sleeping when a call is cancelled. `RateLimitInterceptor` only waits up to
-  8 s so exhausted buckets fail fast rather than stalling behind a dead proxy.
+  `429`, backs off with jitter on `5xx`/IO failures, and wakes per-call
+  `CountDownLatch` waits immediately via OkHttp `EventListener.canceled` when a call
+  is cancelled mid-backoff. `RateLimitInterceptor` only waits up to 8 s so exhausted
+  buckets fail fast rather than stalling behind a dead proxy.
 - **Feed endpoint routing**: `GET /api/v2/galleries` ignores `sort` and filter terms, so
   only a completely unfiltered default feed hits `/galleries` (60/page); any active
   filter or non-default sort routes to `/api/v2/search` (25/page).
 - **Download engine**: One `MangaDownloadWorker` per gallery, sharing a process-wide
-  `Semaphore(2)` and `TokenBucket(2 req/s)` across concurrent workers.
-  `ServerReachability` probes with a 5 s connect timeout before enqueue/start, and 5
-  consecutive page failures abort early with partial metadata saved (`complete = false`)
-  to prevent wasted background retries. Pages write to `.part` before atomic rename.
+  `Semaphore(2)` and `TokenBucket(2 req/s)` across concurrent workers. Supports optional
+  low-battery pause (`setRequiresBatteryNotLow`) and suppresses WorkManager `setProgress`
+  IPC when no UI observer is active (`DownloadEvents`). `ServerReachability` probes with
+  a 5 s connect timeout before enqueue/start, and 5 consecutive page failures abort
+  early with partial metadata saved (`complete = false`) to prevent wasted background
+  retries. Pages write to `.part` before atomic rename.
+- **Cold-start & memory bounds**: `AppStartup` checks `NET_CAPABILITY_VALIDATED` before
+  refreshing user state and delays storage quota enforcement by 3.5 s so disk traversal
+  never contends with first-frame rendering. The reader bounds decode dimensions to
+  screen width × `min(2× screen height, 4096 px)` for tall strips, reads local page
+  aspect ratios via `inJustDecodeBounds`, and applies dimming via a single-pass
+  `ColorMatrix` without full-screen overdraw.
 - **In-app localisation**: Overrides `LocalConfiguration` and `LocalResources` while
   keeping the `Activity`-backed `LocalContext` intact for `hiltViewModel()`. API
   content (titles, tags, comments) is never translated.

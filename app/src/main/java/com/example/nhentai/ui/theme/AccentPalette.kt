@@ -120,10 +120,19 @@ object AccentPalette {
     fun dark(accent: Color, neutralSurface: Boolean): ColorScheme {
         val primary = tone(accent, Dark.PRIMARY)
         val surface = if (neutralSurface) {
-            NeutralSurfaceDark
+            Color(0xFF000000)
         } else {
             tinted(accent, Dark.SURFACE)
         }
+        val background = if (neutralSurface) Color(0xFF000000) else surface
+        val surfaceDim = if (neutralSurface) Color(0xFF000000) else Color.Unspecified
+        val surfaceContainerLowest = if (neutralSurface) Color(0xFF000000) else Color.Unspecified
+        val surfaceContainerLow = if (neutralSurface) Color(0xFF060606) else tinted(accent, 0.11f)
+        val surfaceContainer = if (neutralSurface) Color(0xFF0C0C0C) else tinted(accent, 0.14f)
+        val surfaceContainerHigh = if (neutralSurface) Color(0xFF141414) else tinted(accent, 0.18f)
+        val surfaceContainerHighest = if (neutralSurface) Color(0xFF1C1C1C) else Color.Unspecified
+        val surfaceVariant = if (neutralSurface) Color(0xFF1E1E1E) else tone(accent, 0.22f)
+        val outlineVariant = if (neutralSurface) Color(0xFF323232) else tone(accent, 0.30f)
 
         return darkColorScheme(
             primary = primary,
@@ -137,15 +146,18 @@ object AccentPalette {
             tertiary = tone(accent, Dark.PRIMARY - 0.12f),
             surface = surface,
             onSurface = tone(accent, Dark.ON_SURFACE),
-            surfaceVariant = tone(accent, 0.22f),
-            onSurfaceVariant = tone(accent, 0.78f),
-            surfaceContainer = tinted(accent, 0.14f),
-            surfaceContainerHigh = tinted(accent, 0.18f),
-            surfaceContainerLow = tinted(accent, 0.11f),
-            background = surface,
+            surfaceVariant = surfaceVariant,
+            onSurfaceVariant = tone(accent, Dark.ON_SURFACE),
+            surfaceContainerLowest = surfaceContainerLowest,
+            surfaceContainerLow = surfaceContainerLow,
+            surfaceContainer = surfaceContainer,
+            surfaceContainerHigh = surfaceContainerHigh,
+            surfaceContainerHighest = surfaceContainerHighest,
+            surfaceDim = surfaceDim,
+            background = background,
             onBackground = tone(accent, Dark.ON_SURFACE),
             outline = tone(accent, 0.55f),
-            outlineVariant = tone(accent, 0.30f),
+            outlineVariant = outlineVariant,
             error = ErrorRedDark,
             onError = Color(0xFF3F0000),
         )

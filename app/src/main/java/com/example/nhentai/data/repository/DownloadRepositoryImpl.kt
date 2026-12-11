@@ -21,6 +21,7 @@ import com.example.nhentai.data.local.download.DownloadTitle
 import com.example.nhentai.data.local.download.deleteGallery
 import com.example.nhentai.data.local.download.totalDownloadedBytes
 import com.example.nhentai.data.preferences.ReadingProgressStore
+import com.example.nhentai.data.preferences.StoragePreferences
 import com.example.nhentai.data.storage.QuotaCheck
 import com.example.nhentai.data.storage.StorageQuota
 import com.example.nhentai.data.repository.ImageUrlBuilderProvider
@@ -79,6 +80,7 @@ class DownloadRepositoryImpl @Inject constructor(
     private val images: ImageUrlBuilderProvider,
     private val reachability: ServerReachability,
     private val readingProgress: ReadingProgressStore,
+    private val storagePreferences: StoragePreferences,
     private val storageQuota: StorageQuota,
     /** Wakes the progress poller; the worker reports its own end. */
     private val events: DownloadEvents,
@@ -264,61 +266,66 @@ class DownloadRepositoryImpl @Inject constructor(
      * `Started` and this wakes once.
      */
     override fun activeDownloads(): Flow<List<DownloadProgress>> = channelFlow {
-        // Kept local to this collection rather than as a field: two collectors
-        // would otherwise share the set and each would see the other's transitions.
-        var lastRunningIds = emptySet<Long>()
+        events.registerObserver()
+        try {
+            // Kept local to this collection rather than as a field: two collectors
+            // would otherwise share the set and each would see the other's transitions.
+            var lastRunningIds = emptySet<Long>()
 
-        // Conflated: a burst of events should collapse into one reload, and the
-        // reload always reads the current state anyway.
-        val reloads = Channel<Unit>(Channel.CONFLATED)
+            // Conflated: a burst of events should collapse into one reload, and the
+            // reload always reads the current state anyway.
+            val reloads = Channel<Unit>(Channel.CONFLATED)
 
-        // The first answer has to arrive without waiting for an event: a screen
-        // that opened while a download was already running must not show an empty
-        // grid until the next page lands.
-        reloads.trySend(Unit)
+            // The first answer has to arrive without waiting for an event: a screen
+            // that opened while a download was already running must not show an empty
+            // grid until the next page lands.
+            reloads.trySend(Unit)
 
-        launch {
-            events.lifecycle.collect { reloads.send(Unit) }
-        }
-
-        // The heartbeat runs only while something is actually transferring.
-        //
-        // It cannot simply run always and check: `hasRunningDownloads` is itself a
-        // tag query, so a fixed tick would cost the very query it exists to avoid,
-        // only to decide not to reload. Instead the ticker is started by a reload
-        // that found work in progress and cancelled by one that found none, so an
-        // idle screen issues no queries at all.
-        var heartbeat: Job? = null
-
-        // `for (ignored in reloads)` would warn about an unused binding; the
-        // channel carries no value, only the fact that a reload is due.
-        while (true) {
-            reloads.receive()
-            val running = runningCoordinatorIds()
-            val runningIds = running.mapTo(HashSet()) { (id, _) -> id }
-
-            // A gallery that has stopped running has either finished or given up;
-            // either way it now has metadata to read. This is checked here rather
-            // than by remembering the previous tick, because there are no ticks.
-            if (lastRunningIds.any { it !in runningIds }) {
-                notifyDiskChanged()
+            launch {
+                events.lifecycle.collect { reloads.send(Unit) }
             }
-            lastRunningIds = runningIds
 
-            send(running.mapNotNull { (id, info) -> progressFor(id, info) })
+            // The heartbeat runs only while something is actually transferring.
+            //
+            // It cannot simply run always and check: `hasRunningDownloads` is itself a
+            // tag query, so a fixed tick would cost the very query it exists to avoid,
+            // only to decide not to reload. Instead the ticker is started by a reload
+            // that found work in progress and cancelled by one that found none, so an
+            // idle screen issues no queries at all.
+            var heartbeat: Job? = null
 
-            // Start or stop the ticker to match what was just found.
-            if (runningIds.isEmpty()) {
-                heartbeat?.cancel()
-                heartbeat = null
-            } else if (heartbeat?.isActive != true) {
-                heartbeat = launch {
-                    while (true) {
-                        delay(POLL_INTERVAL_MS)
-                        reloads.send(Unit)
+            // `for (ignored in reloads)` would warn about an unused binding; the
+            // channel carries no value, only the fact that a reload is due.
+            while (true) {
+                reloads.receive()
+                val running = runningCoordinatorIds()
+                val runningIds = running.mapTo(HashSet()) { (id, _) -> id }
+
+                // A gallery that has stopped running has either finished or given up;
+                // either way it now has metadata to read. This is checked here rather
+                // than by remembering the previous tick, because there are no ticks.
+                if (lastRunningIds.any { it !in runningIds }) {
+                    notifyDiskChanged()
+                }
+                lastRunningIds = runningIds
+
+                send(running.mapNotNull { (id, info) -> progressFor(id, info) })
+
+                // Start or stop the ticker to match what was just found.
+                if (runningIds.isEmpty()) {
+                    heartbeat?.cancel()
+                    heartbeat = null
+                } else if (heartbeat?.isActive != true) {
+                    heartbeat = launch {
+                        while (true) {
+                            delay(POLL_INTERVAL_MS)
+                            reloads.send(Unit)
+                        }
                     }
                 }
             }
+        } finally {
+            events.unregisterObserver()
         }
     }
         // Reloads happen for every lifecycle event and every tick while something
@@ -386,6 +393,7 @@ class DownloadRepositoryImpl @Inject constructor(
             )
         }
 
+        val pauseOnLowBattery = storagePreferences.currentPauseDownloadsOnLowBattery()
         val request = OneTimeWorkRequestBuilder<MangaDownloadWorker>()
             .setInputData(workDataOf(MangaDownloadWorker.KEY_GALLERY_ID to galleryId))
             .addTag(DOWNLOAD_TAG)
@@ -396,6 +404,7 @@ class DownloadRepositoryImpl @Inject constructor(
                     // asked for, so it should run on whatever connection they are
                     // on. Background prefetch is the one that watches the data plan.
                     .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiresBatteryNotLow(pauseOnLowBattery)
                     .build(),
             )
             // One gallery, one download at a time; a second tap while it is running

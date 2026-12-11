@@ -1,6 +1,8 @@
 package com.example.nhentai.di
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.work.WorkManager
 import com.example.nhentai.data.repository.AuthRepositoryImpl
@@ -12,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,11 +52,18 @@ class AppStartup @Inject constructor(
             //
             //    A 401 here means the stored credential is dead and moves the state
             //    to Expired; a network failure is ignored, because being offline is
-            //    not evidence of anything and must not sign the user out.
-            authRepositoryImpl.refreshUser()
+            //    not evidence of anything and must not sign the user out. Skip the
+            //    request altogether when the device has no validated network so we
+            //    do not wake the radio or hit an avoidable timeout.
+            if (isNetworkAvailable()) {
+                authRepositoryImpl.refreshUser()
+            }
         }
 
         // Enforce the storage limit once per launch.
+        //
+        // Delayed slightly so walking the downloads directory does not contend
+        // with first-frame rendering and initial feed I/O on cold start.
         //
         // Doing it here rather than when a download starts means the app never sits
         // over its budget for long: the cache grows on its own as pages are browsed,
@@ -61,6 +71,7 @@ class AppStartup @Inject constructor(
         // trimmed. The action taken is the quiet one -- drop the cache -- and only
         // that; downloads belong to the user, not to a cleanup pass.
         scope.launch {
+            delay(STORAGE_CHECK_DELAY_MS)
             runCatching {
                 when (val result = storageQuota.check()) {
                     is QuotaCheck.FreedCache -> Log.i(
@@ -96,8 +107,19 @@ class AppStartup @Inject constructor(
         }
     }
 
+    private fun isNetworkAvailable(): Boolean {
+        val connectivityManager =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+        val network = connectivityManager.activeNetwork ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
     private companion object {
         const val TAG = "AppStartup"
+        const val STORAGE_CHECK_DELAY_MS = 3_500L
     }
 }
 

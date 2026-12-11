@@ -105,6 +105,8 @@
     <!-- Reader -->
     <string name="reader_cd_page_number">Page %1$d</string>
     <string name="reader_err_download_gone">This download is gone</string>
+    <string name="reader_page_load_failed">Failed to load image</string>
+    <string name="reader_page_tap_to_retry">Tap to reload</string>
 
     <!-- Search -->
     <string name="search_syntax_title">Search syntax</string>
@@ -232,6 +234,8 @@
     <string name="storage_limit_desc_unlimited">No cap. The app grows until the device runs out of space.</string>
     <string name="storage_limit_desc_over">Currently using %1$s, over this limit. New downloads will be refused.</string>
     <string name="storage_limit_desc_using">Using %1$s of %2$s.</string>
+    <string name="storage_pause_low_battery_title">Pause downloads on low battery</string>
+    <string name="storage_pause_low_battery_desc">Wait until battery is not low before starting queued downloads.</string>
     <string name="storage_downloads_title">Downloads</string>
     <string name="storage_downloads_empty">Nothing saved for offline reading.</string>
     <string name="storage_image_cache_title">Image cache</string>

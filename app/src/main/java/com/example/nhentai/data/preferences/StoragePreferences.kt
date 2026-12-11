@@ -3,6 +3,7 @@ package com.example.nhentai.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -103,7 +104,25 @@ class StoragePreferences @Inject constructor(
     /** The current limit, read once. */
     suspend fun currentLimit(): StorageLimit = limit.first()
 
+    val pauseDownloadsOnLowBattery: Flow<Boolean> = dataStore.data
+        .catch { throwable ->
+            if (throwable is IOException) emit(emptyPreferences()) else throw throwable
+        }
+        .map { prefs ->
+            prefs[KEY_PAUSE_DOWNLOADS_ON_LOW_BATTERY] ?: false
+        }
+
+    suspend fun setPauseDownloadsOnLowBattery(enabled: Boolean) {
+        dataStore.edit { it[KEY_PAUSE_DOWNLOADS_ON_LOW_BATTERY] = enabled }
+    }
+
+    /** Whether downloads should pause when battery is low, read once. */
+    suspend fun currentPauseDownloadsOnLowBattery(): Boolean =
+        pauseDownloadsOnLowBattery.first()
+
     private companion object {
         val KEY_LIMIT_BYTES = longPreferencesKey("storage_limit_bytes")
+        val KEY_PAUSE_DOWNLOADS_ON_LOW_BATTERY =
+            booleanPreferencesKey("pause_downloads_on_low_battery")
     }
 }

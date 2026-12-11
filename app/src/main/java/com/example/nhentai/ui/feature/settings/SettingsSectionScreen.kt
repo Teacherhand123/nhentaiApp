@@ -229,6 +229,7 @@ fun SettingsSectionRoute(
             SettingsSectionKey.STORAGE -> StorageSettingsSection(
                 state = storageState,
                 onLimitChange = storageViewModel::setLimit,
+                onPauseDownloadsOnLowBatteryChange = storageViewModel::setPauseDownloadsOnLowBattery,
                 onClearImageCache = storageViewModel::clearImageCache,
                 onClearReadingProgress = storageViewModel::clearReadingProgress,
                 onClearDownloads = storageViewModel::clearDownloads,

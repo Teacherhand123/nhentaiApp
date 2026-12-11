@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.HistoryToggleOff
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import com.example.nhentai.ui.feature.settings.components.SettingsSection
 fun StorageSettingsSection(
     state: StorageUiState,
     onLimitChange: (StorageLimit) -> Unit,
+    onPauseDownloadsOnLowBatteryChange: (Boolean) -> Unit,
     onClearImageCache: () -> Unit,
     onClearReadingProgress: () -> Unit,
     onClearDownloads: () -> Unit,
@@ -125,6 +128,20 @@ fun StorageSettingsSection(
                 }
             }
         }
+
+        SettingsDivider()
+
+        SettingsRow(
+            title = stringResource(R.string.storage_pause_low_battery_title),
+            description = stringResource(R.string.storage_pause_low_battery_desc),
+            icon = Icons.Outlined.BatterySaver,
+            trailing = {
+                Switch(
+                    checked = state.pauseDownloadsOnLowBattery,
+                    onCheckedChange = onPauseDownloadsOnLowBatteryChange,
+                )
+            },
+        )
 
         SettingsDivider()
 

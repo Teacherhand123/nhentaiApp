@@ -4,6 +4,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -86,6 +87,24 @@ class DownloadEvents @Inject constructor() {
      * collectors.
      */
     val lifecycle: SharedFlow<Unit> = _lifecycle.asSharedFlow()
+
+    private val activeObservers = AtomicInteger(0)
+
+    /**
+     * True while at least one collector is actively observing download progress
+     * (e.g. the Downloads screen is open). Workers skip intermediate WorkManager
+     * `setProgress` writes when this is false to avoid idle SQLite churn.
+     */
+    val hasActiveObservers: Boolean
+        get() = activeObservers.get() > 0
+
+    fun registerObserver() {
+        activeObservers.incrementAndGet()
+    }
+
+    fun unregisterObserver() {
+        activeObservers.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+    }
 
     /**
      * Non-suspending so it can be called from a worker, which has no scope to
