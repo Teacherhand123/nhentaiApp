@@ -385,9 +385,7 @@ class DownloadRepositoryImpl @Inject constructor(
             // exception thrown here has to fit it.
             //
             // `SocketTimeoutException` is the honest one of the four: the probe gave
-            // up waiting on a route that answered nothing. It is also already the
-            // type this path produces further down, once the probe is removed and
-            // the real request times out.
+            // up waiting on a route that answered nothing.
             return@withContext Result.failure(
                 SocketTimeoutException("Server unreachable \u2014 check your connection or proxy"),
             )
@@ -557,6 +555,7 @@ class DownloadRepositoryImpl @Inject constructor(
         }
     }
 
+    /** Single-metric count when callers only need how many galleries exist on disk. */
     override suspend fun downloadedGalleriesCount(): Int = withContext(Dispatchers.IO) {
         val root = paths.root
         if (!root.exists()) return@withContext 0
@@ -568,8 +567,10 @@ class DownloadRepositoryImpl @Inject constructor(
             }
     }
 
+    /** Single-metric size query; use [diskUsageSummary] when both size and count are needed. */
     override suspend fun totalBytes(): Long = paths.totalDownloadedBytes()
 
+    /** Computes total downloaded bytes and gallery count in a single directory traversal. */
     override suspend fun diskUsageSummary(): Pair<Long, Int> = withContext(Dispatchers.IO) {
         val root = paths.root
         if (!root.exists()) return@withContext 0L to 0

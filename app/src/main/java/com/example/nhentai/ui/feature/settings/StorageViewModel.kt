@@ -107,11 +107,13 @@ class StorageViewModel @Inject constructor(
     }
 
     /**
-     * Re-reads every size.
+     * Re-reads every size and resolves the current disk-cache budget.
      *
      * Called by the storage section, which is the only screen that displays these
-     * numbers. The download total walks the folder tree, so it runs on IO; Coil
-     * reports its cache size from the journal directly, which is a single read.
+     * numbers. All disk checks run inside a single [Dispatchers.IO] block:
+     * [DownloadRepository.diskUsageSummary] computes both downloaded bytes and
+     * gallery count in one directory pass, Coil reports its cache size from its
+     * journal directly, and [DiskCacheBudgetResolver] computes the active cap.
      */
     fun measure() {
         viewModelScope.launch {

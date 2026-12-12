@@ -482,10 +482,10 @@ class MangaDownloadWorker @AssistedInject constructor(
                 Log.d(TAG, "page ${page.number} attempt $attempt failed: ${e.message}")
 
                 // A connection that never opened will not open on a second try.
-                // These failures are handed up immediately so the caller's
-                // consecutive-failure count reaches its threshold in seconds; the
-                // three attempts below are meant for a request that was answered
-                // badly, not for a route that does not exist.
+                // Return immediately without burning the remaining page retries so
+                // the caller's consecutive-failure count reaches its threshold in
+                // seconds; the retry loop below handles non-connectivity IOExceptions
+                // (429, transient 5xx/stream errors, or local file I/O failures).
                 if (e.isConnectivityFailure()) return page.number
 
                 // A 429 means "slow down", not "this page is gone", so back off
