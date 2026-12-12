@@ -75,4 +75,10 @@ interface DownloadRepository {
 
     /** Total bytes occupied by everything downloaded. */
     suspend fun totalBytes(): Long
+
+    /**
+     * Single-pass disk summary of downloaded galleries and total bytes,
+     * avoiding redundant directory walks when both figures are needed together.
+     */
+    suspend fun diskUsageSummary(): Pair<Long, Int> = totalBytes() to downloadedGalleriesCount()
 }

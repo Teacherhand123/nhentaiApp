@@ -6,6 +6,7 @@ import com.example.nhentai.R
 import com.example.nhentai.data.preferences.AppLanguage
 import com.example.nhentai.data.preferences.StorageLimit
 import com.example.nhentai.data.preferences.ThemeMode
+import com.example.nhentai.data.storage.DiskCacheConstraintSource
 import com.example.nhentai.domain.model.Language
 import com.example.nhentai.domain.model.PageOperator
 import com.example.nhentai.domain.model.TagKind
@@ -90,6 +91,19 @@ fun StorageLimit.displayLabel(): String = stringResource(
         StorageLimit.GB6 -> R.string.storage_limit_6gb
         StorageLimit.GB10 -> R.string.storage_limit_10gb
         StorageLimit.Unlimited -> R.string.storage_limit_unlimited
+    },
+)
+
+/** Human-readable explanation of which limit currently caps the image disk cache. */
+@Composable
+fun DiskCacheConstraintSource.displayLabel(): String = stringResource(
+    when (this) {
+        DiskCacheConstraintSource.ConfiguredStorageLimit -> R.string.cache_constraint_configured_limit
+        DiskCacheConstraintSource.UnlimitedCeiling -> R.string.cache_constraint_unlimited_ceiling
+        DiskCacheConstraintSource.RemainingStorageQuota -> R.string.cache_constraint_remaining_quota
+        DiskCacheConstraintSource.MinimumFloor -> R.string.cache_constraint_minimum_floor
+        DiskCacheConstraintSource.DeviceTotalSpace -> R.string.cache_constraint_device_total_space
+        DiskCacheConstraintSource.DeviceFreeSpace -> R.string.cache_constraint_device_free_space
     },
 )
 

@@ -23,19 +23,21 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
   cover transition with `PageBar` occlusion clipping, long-press title copy, and
   long-press multi-tag search.
 - **Reader**: Continuous vertical scroll, centroid-anchored pinch-to-zoom, tap-to-reload on
-  failed pages, 0–3 page adaptive disk-only prefetch after 150 ms scroll settle (paused in
-  battery saver, capped at 1 page on metered networks), offline header-only aspect ratio
-  probing (`inJustDecodeBounds`), single-pass `ColorMatrix` dimming, saved reading
-  progress on close (100-entry LRU; pages 1–3 ignored on longer galleries), and
-  tap-to-toggle immersive mode.
+  failed pages, 0–3 page incremental sliding-window disk prefetch after 150 ms scroll settle
+  (retaining overlapping in-flight requests across page turns, paused in battery saver,
+  capped at 1 page on metered networks), bounded-parallel offline header aspect-ratio
+  probing (`inJustDecodeBounds` with `Semaphore(8)`), single-pass `ColorMatrix` dimming,
+  saved reading progress on close (100-entry LRU; pages 1–3 ignored on longer galleries),
+  and tap-to-toggle immersive mode.
 - **Downloads**: Per-gallery background workers fetching pages individually with shared
   global throttling, resumable partial downloads, optional low-battery pause
   (`setRequiresBatteryNotLow`), and full offline reading.
 - **Account**: Sign-in, favourites (with cutout heart-lens search and query capsules),
   active session management, and API keys.
 - **Settings & updates**: Two-level settings for theme colour, pure-black OLED neutral
-  dark and light/dark mode, storage cap, low-battery download pause and cache cleanup,
-  instant EN/ZH UI language toggle, and manual GitHub Release update checks.
+  dark and light/dark mode, storage cap with live image-cache budget and active
+  constraint source readout, low-battery download pause and cache cleanup, instant EN/ZH
+  UI language toggle, and manual GitHub Release update checks.
 - **Unified notices & skeletons**: App-wide top capsule banners (`TopBannerHost`) and
   shimmer-free skeleton placeholders delayed by 200 ms.
 
@@ -106,9 +108,10 @@ kotlinx.serialization, WorkManager, and Preferences DataStore (no SQLite/Room da
 
 - **Split OkHttp stack**: `@Named("baseHttp")` owns the shared `ConnectionPool(5, 75s)`,
   dispatcher, and system proxy settings. The API client adds auth, token refresh,
-  per-endpoint rate limiting, and backoff retries; `@Named("mediaHttp")` (image CDNs,
-  page downloads, GitHub updates) reuses the pool and retry policy without leaking
-  nhentai auth headers or polluting API rate-limit budgets.
+  per-endpoint rate limiting, and backoff retries; `@Named("mediaHttp")` (image CDNs and
+  GitHub updates) reuses the pool and retry policy; page downloads derive directly from
+  `@Named("baseHttp")` with `User-Agent` only, avoiding credential leaks, rate-limit
+  budget pollution, or stacked retry loops.
 - **Backoff & rate limiting**: `RetryBackoffInterceptor` honours `Retry-After` on
   `429`, backs off with jitter on `5xx`/IO failures, and wakes per-call
   `CountDownLatch` waits immediately via OkHttp `EventListener.canceled` when a call
@@ -118,18 +121,25 @@ kotlinx.serialization, WorkManager, and Preferences DataStore (no SQLite/Room da
   only a completely unfiltered default feed hits `/galleries` (60/page); any active
   filter or non-default sort routes to `/api/v2/search` (25/page).
 - **Download engine**: One `MangaDownloadWorker` per gallery, sharing a process-wide
-  `Semaphore(2)` and `TokenBucket(2 req/s)` across concurrent workers. Supports optional
-  low-battery pause (`setRequiresBatteryNotLow`) and suppresses WorkManager `setProgress`
-  IPC when no UI observer is active (`DownloadEvents`). `ServerReachability` probes with
-  a 5 s connect timeout before enqueue/start, and 5 consecutive page failures abort
-  early with partial metadata saved (`complete = false`) to prevent wasted background
-  retries. Pages write to `.part` before atomic rename.
-- **Cold-start & memory bounds**: `AppStartup` checks `NET_CAPABILITY_VALIDATED` before
-  refreshing user state and delays storage quota enforcement by 3.5 s so disk traversal
-  never contends with first-frame rendering. The reader bounds decode dimensions to
-  screen width × `min(2× screen height, 4096 px)` for tall strips, reads local page
-  aspect ratios via `inJustDecodeBounds`, and applies dimming via a single-pass
-  `ColorMatrix` without full-screen overdraw.
+  `Semaphore(2)` and `TokenBucket(2 req/s)` across concurrent workers. Page requests run
+  without `RetryBackoffInterceptor` so `fetchWithRetry` owns the single 3-attempt retry
+  budget and honours `isStopped` cleanly between attempts. Supports optional low-battery
+  pause (`setRequiresBatteryNotLow`) and suppresses WorkManager `setProgress` IPC when no
+  UI observer is active (`DownloadEvents`). `ServerReachability` probes with a 5 s connect
+  timeout before enqueue/start, and 5 consecutive page failures abort early with partial
+  metadata saved (`complete = false`) to prevent wasted background retries. Pages write to
+  `.part` before atomic rename.
+- **Storage budget, cold-start & memory bounds**: `DiskCacheBudgetResolver` serves as the
+  single source of truth for Coil's LRU disk-cache cap and Storage Settings readout—scaling
+  with the configured storage tier after subtracting downloaded bytes (with a `128 MiB`
+  floor and `6 GiB` Unlimited ceiling) while bounding against `3%` of partition capacity
+  and `25%` of free space so entries evict smoothly instead of wiping on cold start.
+  `AppStartup` checks `NET_CAPABILITY_VALIDATED` before refreshing user state and delays
+  storage quota enforcement by 3.5 s so disk traversal never contends with first-frame
+  rendering. The reader bounds decode dimensions to screen width ×
+  `min(2× screen height, 4096 px)` for tall strips, probes local page aspect ratios
+  concurrently via `inJustDecodeBounds` (`Semaphore(8)`), and applies dimming via a
+  single-pass `ColorMatrix` without full-screen overdraw.
 - **In-app localisation**: Overrides `LocalConfiguration` and `LocalResources` while
   keeping the `Activity`-backed `LocalContext` intact for `hiltViewModel()`. API
   content (titles, tags, comments) is never translated.

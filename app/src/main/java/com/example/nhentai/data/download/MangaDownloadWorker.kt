@@ -491,7 +491,9 @@ class MangaDownloadWorker @AssistedInject constructor(
                 // A 429 means "slow down", not "this page is gone", so back off
                 // and try again rather than spending an attempt budget on it.
                 if (attempt < PAGE_ATTEMPTS - 1) {
+                    if (isStopped) throw Cancelled()
                     delay(if (rateLimited) RATE_LIMIT_BACKOFF_MS else BACKOFF_MS * (attempt + 1))
+                    if (isStopped) throw Cancelled()
                 }
             }
         }
@@ -690,11 +692,10 @@ class MangaDownloadWorker @AssistedInject constructor(
         /**
          * Attempts before the coordinator stops retrying.
          *
-         * WorkManager backs off exponentially from its default 30-second base, so
-         * the waits between five attempts are 30s, 60s, 120s and 240s -- about
-         * seven and a half minutes in total. (This comment used to claim "over an
-         * hour"; the arithmetic does not support that, and the figure in the
-         * database is 30 000ms.)
+         * Configured with a 10-second exponential backoff base
+         * (`DownloadRepositoryImpl.RETRY_BACKOFF_SECONDS`), so the waits between
+         * five attempts are 10s, 20s, 40s and 80s -- two and a half minutes in
+         * total.
          *
          * Once this budget is spent the gallery is left as a partial download in
          * the downloads screen, where resume replaces the exhausted request
@@ -711,7 +712,7 @@ fun DownloadPaths.galleryBytes(galleryId: Long): Long {
     val dir: File = galleryDir(galleryId)
     if (!dir.exists()) return 0L
     return dir.walkTopDown()
-        .filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".tmp") }
+        .filter { it.isFile && !isTransientFile(it) }
         .sumOf { it.length() }
 }
 

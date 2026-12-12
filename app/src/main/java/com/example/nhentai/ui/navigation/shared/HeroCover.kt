@@ -246,12 +246,16 @@ fun HeroCover(
                 // touching this line: the failure mode of a mismatched key is a
                 // blank frame followed by a fade, and the fix belongs in the
                 // request, not in the transition.
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
+                val context = LocalContext.current
+                val imageRequest = remember(context, imageSource) {
+                    ImageRequest.Builder(context)
                         .data(imageSource)
                         .size(MAX_THUMBNAIL_PX)
                         .crossfade(true)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = imageRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

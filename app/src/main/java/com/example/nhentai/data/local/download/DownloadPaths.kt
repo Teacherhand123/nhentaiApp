@@ -54,6 +54,13 @@ class DownloadPaths @Inject constructor(
         File(galleryDir(galleryId), "$META_FILE_NAME$TEMP_SUFFIX")
 
     /**
+     * True when [file] is an in-flight temporary file (`.tmp` atomic metadata write
+     * or `.part` partial page download) that must not be counted in disk totals.
+     */
+    fun isTransientFile(file: File): Boolean =
+        file.name.endsWith(TEMP_SUFFIX) || file.name.endsWith(PART_SUFFIX)
+
+    /**
      * Name for one page: `001.webp`.
      *
      * Padded to three digits so lexicographic order matches page order -- `10` would
@@ -76,7 +83,7 @@ class DownloadPaths @Inject constructor(
         val files = galleryDir(galleryId).listFiles() ?: return emptyMap()
         return files
             .asSequence()
-            .filter { it.isFile && !it.name.startsWith(".") }
+            .filter { it.isFile && !it.name.startsWith(".") && !isTransientFile(it) }
             .mapNotNull { file ->
                 val number = file.nameWithoutExtension.toIntOrNull() ?: return@mapNotNull null
                 number to file
@@ -115,6 +122,7 @@ class DownloadPaths @Inject constructor(
         const val ROOT_DIR_NAME = "manga"
         const val META_FILE_NAME = ".meta.json"
         const val TEMP_SUFFIX = ".tmp"
+        const val PART_SUFFIX = ".part"
         const val MISSING_EXTENSION = "webp"
 
         /** Guards against a URL ending in something that is not really an extension. */

@@ -235,6 +235,16 @@
     <string name="storage_downloads_empty">没有保存任何可离线阅读的内容。</string>
     <string name="storage_image_cache_title">图片缓存</string>
     <string name="storage_image_cache_desc">%1$s 的封面和页面</string>
+    <string name="storage_image_cache_desc_with_cap">已缓存 %1$s，上限 %2$s（封面和页面）</string>
+    <string name="storage_image_cache_empty_with_cap">空（上限 %1$s）</string>
+    <string name="storage_image_cache_constraint">受限来源：%1$s</string>
+    <string name="storage_image_cache_pending_restart">当前会话上限为 %1$s，新上限将在下次启动时生效。</string>
+    <string name="cache_constraint_configured_limit">存储上限设置</string>
+    <string name="cache_constraint_unlimited_ceiling">不限制模式默认上限（6 GB）</string>
+    <string name="cache_constraint_remaining_quota">存储上限扣除已下载内容</string>
+    <string name="cache_constraint_minimum_floor">缓存保底下限（128 MB）</string>
+    <string name="cache_constraint_device_total_space">设备分区容量限制（总容量的 3%）</string>
+    <string name="cache_constraint_device_free_space">设备剩余空间不足（可用空间的 25%）</string>
     <string name="storage_empty">空。</string>
     <string name="storage_progress_title">阅读进度</string>
     <string name="storage_progress_empty">没有画廊记录过阅读位置。</string>

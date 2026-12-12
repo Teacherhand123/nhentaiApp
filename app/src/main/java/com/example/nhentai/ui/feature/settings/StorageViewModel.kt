@@ -6,6 +6,9 @@ import coil3.SingletonImageLoader
 import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.preferences.StorageLimit
 import com.example.nhentai.data.preferences.StoragePreferences
+import com.example.nhentai.data.storage.DiskCacheBudget
+import com.example.nhentai.data.storage.DiskCacheBudgetResolver
+import com.example.nhentai.data.storage.DiskCacheConstraintSource
 import com.example.nhentai.domain.repository.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -30,6 +33,12 @@ data class StorageUiState(
     val downloadCount: Int = 0,
     /** Bytes occupied by Coil's image cache. */
     val imageCacheBytes: Long = 0,
+    /** Effective disk-cache cap resolved for the current limit and device storage. */
+    val effectiveImageCacheCapBytes: Long = 0,
+    /** Active disk-cache maxSize configured on the running Coil ImageLoader instance. */
+    val activeImageCacheCapBytes: Long = 0,
+    /** Which limit rule currently governs [effectiveImageCacheCapBytes]. */
+    val imageCacheConstraintSource: DiskCacheConstraintSource = DiskCacheConstraintSource.ConfiguredStorageLimit,
     /** How many galleries have a remembered reading position. */
     val trackedProgressCount: Int = 0,
     /** The cap the user has chosen, or [StorageLimit.Unlimited]. */
@@ -108,34 +117,59 @@ class StorageViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }
 
-            val downloads = withContext(Dispatchers.IO) {
-                downloadRepository.totalBytes()
+            val snapshot = withContext(Dispatchers.IO) {
+                val (totalBytes, count) = downloadRepository.diskUsageSummary()
+                val tracked = readingProgress.trackedCount()
+                val diskCache = SingletonImageLoader.get(context).diskCache
+                val cacheBytes = diskCache?.size ?: 0L
+                val activeCapBytes = diskCache?.maxSize ?: 0L
+                val currentLimit = storagePreferences.currentLimit()
+                val pauseOnLowBattery = storagePreferences.currentPauseDownloadsOnLowBattery()
+                val budget = DiskCacheBudgetResolver.resolve(
+                    configuredLimit = currentLimit,
+                    downloadedBytes = totalBytes,
+                    cacheDirFile = DiskCacheBudgetResolver.cacheDir(context),
+                    existingCacheBytes = cacheBytes,
+                )
+                MeasurementSnapshot(
+                    downloadsBytes = totalBytes,
+                    downloadCount = count,
+                    trackedProgressCount = tracked,
+                    imageCacheBytes = cacheBytes,
+                    activeCacheCapBytes = activeCapBytes,
+                    budget = budget,
+                    limit = currentLimit,
+                    pauseOnLowBattery = pauseOnLowBattery,
+                )
             }
-            val downloadCount = withContext(Dispatchers.IO) {
-                downloadRepository.downloadedGalleriesCount()
-            }
-            val progressCount = withContext(Dispatchers.IO) {
-                readingProgress.trackedCount()
-            }
-            val imageBytes = withContext(Dispatchers.IO) {
-                SingletonImageLoader.get(context).diskCache?.size ?: 0L
-            }
-            val limit = storagePreferences.currentLimit()
-            val pauseOnLowBattery = storagePreferences.currentPauseDownloadsOnLowBattery()
 
             _uiState.update {
                 it.copy(
-                    downloadsBytes = downloads,
-                    downloadCount = downloadCount,
-                    imageCacheBytes = imageBytes,
-                    trackedProgressCount = progressCount,
-                    limit = limit,
-                    pauseDownloadsOnLowBattery = pauseOnLowBattery,
+                    downloadsBytes = snapshot.downloadsBytes,
+                    downloadCount = snapshot.downloadCount,
+                    imageCacheBytes = snapshot.imageCacheBytes,
+                    effectiveImageCacheCapBytes = snapshot.budget.effectiveMaxBytes,
+                    activeImageCacheCapBytes = snapshot.activeCacheCapBytes,
+                    imageCacheConstraintSource = snapshot.budget.constraintSource,
+                    trackedProgressCount = snapshot.trackedProgressCount,
+                    limit = snapshot.limit,
+                    pauseDownloadsOnLowBattery = snapshot.pauseOnLowBattery,
                     isBusy = false,
                 )
             }
         }
     }
+
+    private data class MeasurementSnapshot(
+        val downloadsBytes: Long,
+        val downloadCount: Int,
+        val trackedProgressCount: Int,
+        val imageCacheBytes: Long,
+        val activeCacheCapBytes: Long,
+        val budget: DiskCacheBudget,
+        val limit: StorageLimit,
+        val pauseOnLowBattery: Boolean,
+    )
 
     /** Toggles whether queued downloads require battery not to be low. */
     fun setPauseDownloadsOnLowBattery(enabled: Boolean) {
@@ -156,7 +190,22 @@ class StorageViewModel @Inject constructor(
     fun setLimit(limit: StorageLimit) {
         viewModelScope.launch {
             storagePreferences.setLimit(limit)
-            _uiState.update { it.copy(limit = limit) }
+            val currentState = _uiState.value
+            val budget = withContext(Dispatchers.IO) {
+                DiskCacheBudgetResolver.resolve(
+                    configuredLimit = limit,
+                    downloadedBytes = currentState.downloadsBytes,
+                    cacheDirFile = DiskCacheBudgetResolver.cacheDir(context),
+                    existingCacheBytes = currentState.imageCacheBytes,
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    limit = limit,
+                    effectiveImageCacheCapBytes = budget.effectiveMaxBytes,
+                    imageCacheConstraintSource = budget.constraintSource,
+                )
+            }
         }
     }
 

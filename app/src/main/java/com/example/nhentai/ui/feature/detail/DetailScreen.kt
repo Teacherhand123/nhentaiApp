@@ -55,13 +55,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -72,7 +78,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -92,6 +101,7 @@ import com.example.nhentai.ui.component.rememberSkeletonVisible
 import com.example.nhentai.ui.feature.detail.components.TagChip
 import com.example.nhentai.ui.navigation.shared.HeroCover
 import com.example.nhentai.ui.navigation.shared.SharedGalleryTransition
+import com.example.nhentai.ui.navigation.shared.rememberReaderRevealTransition
 import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -118,6 +128,8 @@ fun DetailRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val transition = rememberSharedGalleryTransition()
+    val readerTransition = rememberReaderRevealTransition()
+    var readButtonBounds by remember { mutableStateOf<Rect?>(null) }
     val clipboard = LocalClipboardManager.current
 
     val hasVisibleCover = (uiState.detail != null || uiState.isLoading) &&
@@ -141,11 +153,19 @@ fun DetailRoute(
     // once the shrink finishes; otherwise clear only if this screen still owns
     // the active hand-off (so a related gallery popping does not wipe the
     // previous gallery's bounds).
-    DisposableEffect(viewModel.galleryId) {
-        onDispose {
-            if (!transition.returning && transition.galleryId == viewModel.galleryId) {
-                transition.clear()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel.galleryId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) {
+                if (!transition.returning && transition.galleryId == viewModel.galleryId) {
+                    transition.clear()
+                }
+                readerTransition.clear()
             }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -320,7 +340,16 @@ fun DetailRoute(
                     exit = popOut(),
                 ) {
                     FloatingActionButton(
-                        onClick = { viewModel.openReader() },
+                        onClick = {
+                            readerTransition.begin(readButtonBounds)
+                            viewModel.openReader()
+                        },
+                        modifier = Modifier.onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInRoot()
+                            if (bounds.width > 0f && bounds.height > 0f) {
+                                readButtonBounds = bounds
+                            }
+                        },
                         shape = CircleShape,
                         containerColor = if (uiState.resumePage != null) {
                             MaterialTheme.colorScheme.secondaryContainer
@@ -535,7 +564,10 @@ fun DetailRoute(
                     onToggleJapaneseTitle = viewModel::toggleJapaneseTitle,
                     onTagClick = onTagClick,
                     onGalleryClick = onGalleryClick,
-                    onPageClick = onReaderClick,
+                    onPageClick = { galleryId, page, offline ->
+                        readerTransition.clear()
+                        onReaderClick(galleryId, page, offline)
+                    },
                     onTagLongClick = viewModel::toggleTagSelection,
                     onCopyTitle = copyTitle,
                     // The cover deliberately starts at the very top of the screen,

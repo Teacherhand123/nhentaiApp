@@ -20,6 +20,7 @@ import com.example.nhentai.data.preferences.ReaderSettings
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -89,60 +90,117 @@ fun PagePrefetcher(
     // read, so every change to the index re-emits -- and the effect itself stays
     // keyed without the index, which is what keeps it from restarting.
     val index by rememberUpdatedState(currentIndex)
-    LaunchedEffect(pages, settings, context, powerManager, connectivityManager) {
-        if (pages.isEmpty() || settings.prefetchPageCount <= 0) return@LaunchedEffect
+    val prefetchPageCount = settings.prefetchPageCount
+    LaunchedEffect(pages, prefetchPageCount, context, powerManager, connectivityManager) {
+        if (pages.isEmpty() || prefetchPageCount <= 0) return@LaunchedEffect
 
         val imageLoader = SingletonImageLoader.get(context)
+        runIncrementalPrefetch(
+            pages = pages,
+            prefetchPageCount = prefetchPageCount,
+            indexFlow = snapshotFlow { index },
+            powerManager = powerManager,
+            connectivityManager = connectivityManager,
+            enqueuePage = { source ->
+                imageLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(source)
+                        // Write through to disk, keep nothing in memory.
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .build(),
+                )
+            },
+        )
+    }
+}
 
-        snapshotFlow { index }
-            .debounce(PREFETCH_DEBOUNCE_MS)
+/**
+ * Incremental lookahead prefetch runner separated from Compose binding so
+ * window diffing, cancellation of exited pages, and retention of overlapping
+ * in-flight requests can be verified in deterministic JVM unit tests.
+ */
+@OptIn(FlowPreview::class)
+internal suspend fun runIncrementalPrefetch(
+    pages: List<ReaderPage>,
+    prefetchPageCount: Int,
+    indexFlow: kotlinx.coroutines.flow.Flow<Int>,
+    powerManager: PowerManager?,
+    connectivityManager: ConnectivityManager?,
+    enqueuePage: (Any) -> Disposable,
+    debounceMs: Long = PREFETCH_DEBOUNCE_MS,
+    batchTimeoutMs: Long = PREFETCH_BATCH_TIMEOUT_MS,
+) = kotlinx.coroutines.coroutineScope {
+    if (pages.isEmpty() || prefetchPageCount <= 0) return@coroutineScope
+
+    val effectScope = this
+    val inFlight = mutableMapOf<Any, Disposable>()
+
+    try {
+        indexFlow
+            .debounce(debounceMs)
             .collectLatest { settledIndex ->
                 val effectivePrefetchCount = resolveEffectivePrefetchCount(
-                    configuredCount = settings.prefetchPageCount,
+                    configuredCount = prefetchPageCount,
                     powerManager = powerManager,
                     connectivityManager = connectivityManager,
                 )
-                if (effectivePrefetchCount <= 0) return@collectLatest
+                if (effectivePrefetchCount <= 0) {
+                    inFlight.values.forEach(Disposable::dispose)
+                    inFlight.clear()
+                    return@collectLatest
+                }
 
                 // Only forward. Scrolling up is rarer, and prefetching both
                 // directions doubles the wasted traffic when the user closes the
                 // reader right away.
                 val range = (settledIndex + 1)..(settledIndex + effectivePrefetchCount)
+                val targetPages = range.mapNotNull { pageIndex ->
+                    pages.getOrNull(pageIndex)?.takeUnless { it.isLocal }
+                }
+                val targetSources = targetPages.map { it.source }.toSet()
+
+                // Cancel only requests that fell outside the new lookahead window,
+                // keeping overlapping in-flight downloads alive across page turns.
+                val iterator = inFlight.entries.iterator()
+                while (iterator.hasNext()) {
+                    val (source, disposable) = iterator.next()
+                    if (source !in targetSources || disposable.isDisposed) {
+                        disposable.dispose()
+                        iterator.remove()
+                    }
+                }
 
                 android.util.Log.d(
                     "PagePrefetcher",
                     "prefetching ${range.first}..${range.last} (of ${pages.size})",
                 )
 
-                val inFlight = mutableListOf<Disposable>()
-                try {
-                    range.forEach { pageIndex ->
-                        val page = pages.getOrNull(pageIndex) ?: return@forEach
+                targetPages.forEach { page ->
+                    if (page.source in inFlight) return@forEach
 
-                        // A downloaded page needs no warming: reading it from disk
-                        // is already faster than any network fetch, and enqueueing
-                        // it would only fill the cache with a copy of a file that
-                        // is right there.
-                        if (page.isLocal) return@forEach
-
-                        inFlight += imageLoader.enqueue(
-                            ImageRequest.Builder(context)
-                                .data(page.source)
-                                // Write through to disk, keep nothing in memory.
-                                .memoryCachePolicy(CachePolicy.DISABLED)
-                                .build(),
-                        )
+                    val source = page.source
+                    val disposable = enqueuePage(source)
+                    inFlight[source] = disposable
+                    // Launch on the outer scope rather than collectLatest's
+                    // scope so subsequent index emissions do not cancel cleanup coroutines
+                    // for overlapping requests that remain inside the lookahead window.
+                    effectScope.launch {
+                        try {
+                            withTimeoutOrNull(batchTimeoutMs) {
+                                disposable.job.join()
+                            }
+                        } finally {
+                            if (inFlight[source] === disposable) {
+                                inFlight.remove(source)
+                            }
+                            disposable.dispose()
+                        }
                     }
-                    // Await actual completion (up to a generous ceiling matching the
-                    // HTTP read timeout) instead of cutting off slow/proxied batches
-                    // prematurely; scrolling or leaving cancels immediately via finally.
-                    withTimeoutOrNull(PREFETCH_BATCH_TIMEOUT_MS) {
-                        inFlight.forEach { it.job.join() }
-                    }
-                } finally {
-                    inFlight.forEach(Disposable::dispose)
                 }
             }
+    } finally {
+        inFlight.values.forEach(Disposable::dispose)
+        inFlight.clear()
     }
 }
 

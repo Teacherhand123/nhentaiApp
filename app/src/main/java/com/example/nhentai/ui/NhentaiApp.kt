@@ -58,8 +58,11 @@ import com.example.nhentai.ui.navigation.SettingsSectionKey
 import com.example.nhentai.ui.navigation.TopLevelDestination
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 import com.example.nhentai.ui.navigation.shared.SharedGalleryReturnOverlay
+import com.example.nhentai.ui.navigation.shared.readerCircularReveal
+import com.example.nhentai.ui.navigation.shared.rememberReaderRevealTransition
 import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
 import com.example.nhentai.ui.navigation.DetailTransitions
+import com.example.nhentai.ui.navigation.ReaderTransitions
 import com.example.nhentai.ui.navigation.detailEnter
 import com.example.nhentai.ui.navigation.detailExit
 import com.example.nhentai.ui.navigation.detailPopEnter
@@ -81,6 +84,7 @@ fun NhentaiApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val sharedTransition = rememberSharedGalleryTransition()
+    val readerTransition = rememberReaderRevealTransition()
     // Drives the bottom bar's fade-out while scrolling the content.
     val chrome = rememberChromeVisibility()
 
@@ -396,8 +400,20 @@ fun NhentaiApp(
                         detailEnter()
                     }
                 },
-                exitTransition = { detailExit() },
-                popEnterTransition = { detailPopEnter() },
+                exitTransition = {
+                    if (targetState.destination.route?.startsWith(READER_PREFIX) == true && readerTransition.isActive) {
+                        ReaderTransitions.underneathExit()
+                    } else {
+                        detailExit()
+                    }
+                },
+                popEnterTransition = {
+                    if (initialState.destination.route?.startsWith(READER_PREFIX) == true && readerTransition.isActive) {
+                        ReaderTransitions.underneathPopEnter()
+                    } else {
+                        detailPopEnter()
+                    }
+                },
                 popExitTransition = {
                     if (sharedTransition.returning) {
                         DetailTransitions.sharedPopExit()
@@ -449,12 +465,29 @@ fun NhentaiApp(
                         defaultValue = false
                     },
                 ),
-                enterTransition = { detailEnter() },
+                enterTransition = {
+                    if (readerTransition.isActive) {
+                        ReaderTransitions.revealEnter()
+                    } else {
+                        detailEnter()
+                    }
+                },
                 exitTransition = { detailExit() },
                 popEnterTransition = { detailPopEnter() },
-                popExitTransition = { detailPopExit() },
+                popExitTransition = {
+                    if (readerTransition.isActive) {
+                        ReaderTransitions.revealPopExit()
+                    } else {
+                        detailPopExit()
+                    }
+                },
             ) {
-                ReaderRoute()
+                ReaderRoute(
+                    modifier = Modifier.readerCircularReveal(
+                        transition = transition,
+                        revealState = readerTransition,
+                    ),
+                )
             }
         }
 

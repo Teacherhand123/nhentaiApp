@@ -209,3 +209,50 @@ val tabEnter: EnterTransition = fadeIn(
 val tabExit: ExitTransition = fadeOut(
     animationSpec = tween(durationMillis = 150, easing = NavMotion.accelerate),
 )
+
+/** Timing constants for the Read FAB circular reveal into and out of the reader. */
+object ReaderMotion {
+    const val EXPAND = 340
+    const val COLLAPSE = 300
+}
+
+/**
+ * Transitions for opening the reader from the detail screen's Read FAB.
+ *
+ * The visual expansion and collapse are driven by [readerCircularReveal] on the
+ * reader's root surface; these transitions keep both surfaces opaque while the
+ * circular mask grows from the button and shrinks back into it.
+ */
+object ReaderTransitions {
+    fun revealEnter(): EnterTransition =
+        fadeIn(
+            animationSpec = tween(
+                durationMillis = ReaderMotion.EXPAND,
+                easing = NavMotion.decelerate,
+            ),
+            initialAlpha = 0.999f,
+        )
+
+    fun revealPopExit(): ExitTransition =
+        fadeOut(
+            animationSpec = tween(
+                durationMillis = ReaderMotion.COLLAPSE,
+                easing = FastOutSlowInEasing,
+            ),
+            targetAlpha = 0.999f,
+        )
+
+    /** Keeps the detail screen intact underneath while the reader expands outward. */
+    fun underneathExit(): ExitTransition =
+        fadeOut(
+            animationSpec = tween(durationMillis = ReaderMotion.EXPAND),
+            targetAlpha = 0.999f,
+        )
+
+    /** Keeps the detail screen and Read FAB visible so the reader can collapse into it. */
+    fun underneathPopEnter(): EnterTransition =
+        fadeIn(
+            animationSpec = tween(durationMillis = ReaderMotion.COLLAPSE),
+            initialAlpha = 0.999f,
+        )
+}

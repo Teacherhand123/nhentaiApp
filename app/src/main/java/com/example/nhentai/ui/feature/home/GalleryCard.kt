@@ -148,26 +148,15 @@ fun GalleryCard(
                 },
         ) {
             if (showThumbnail) {
-                // Cap the decoded size at the source resolution.
-                //
-                // The API serves 250x354 thumbnails while a grid cell measures
-                // ~560x800 px on this screen. Asking Coil to fill the cell makes it
-                // *upscale* the decode, which allocates ~2 MB per cover (560*800*4
-                // bytes) for pixels that do not exist in the source. Capping at the
-                // measured size but never above a sane thumbnail bound keeps each
-                // bitmap at its natural size, so the memory cache holds several
-                // times more covers for the same budget.
-                //
-                // `Size` is the requested decode bound; `ContentScale.Crop` still
-                // scales the result up for display, but that happens on the GPU and
-                // costs no extra memory.
-                // Fixed bound, independent of the measured cell.
-                //
-                // Reading `constraints` here was unreliable: the size Coil ended
-                // up decoding did not match what was requested, so bitmaps stayed at
-                // ~2 MB each. A constant is deterministic and is all this screen
-                // needs — the source images are 250x354, so asking for anything
-                // larger only wastes memory on pixels that do not exist.
+                val context = LocalContext.current
+                val imageSource = coverFile ?: gallery.thumbnailUrl
+                val imageRequest = remember(context, imageSource) {
+                    ImageRequest.Builder(context)
+                        .data(imageSource)
+                        .size(MAX_THUMBNAIL_PX)
+                        .crossfade(true)
+                        .build()
+                }
                 AsyncImage(
                     // The local page wins whenever it exists. Coil decodes a File
                     // directly, so this costs no more than the URL path and works
@@ -179,11 +168,7 @@ fun GalleryCard(
                     // fallback order here, or adding a transformation, silently
                     // stops that match -- and the symptom is a flash on the
                     // detail screen, not an error here.
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(coverFile ?: gallery.thumbnailUrl)
-                        .size(MAX_THUMBNAIL_PX)
-                        .crossfade(true)
-                        .build(),
+                    model = imageRequest,
                     contentDescription = gallery.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

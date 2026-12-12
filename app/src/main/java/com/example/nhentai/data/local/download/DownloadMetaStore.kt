@@ -87,6 +87,21 @@ class DownloadMetaStore @Inject constructor(
 }
 
 /**
+ * Total bytes occupied by downloaded galleries, blocking variant for callers
+ * already on a worker/background thread (e.g. Coil DiskCache initialization).
+ */
+fun DownloadPaths.totalDownloadedBytesBlocking(): Long {
+    val root = root
+    if (!root.exists()) return 0L
+
+    return root.walkTopDown()
+        // Skip half-written files (.tmp metadata / .part page): transient and not
+        // part of any gallery's size.
+        .filter { it.isFile && !isTransientFile(it) }
+        .sumOf { it.length() }
+}
+
+/**
  * Total bytes occupied by downloaded galleries.
  *
  * Walks the tree, so it belongs on a background dispatcher. Fifty galleries of two
@@ -94,15 +109,7 @@ class DownloadMetaStore @Inject constructor(
  * thread takes hundreds of milliseconds.
  */
 suspend fun DownloadPaths.totalDownloadedBytes(): Long = withContext(Dispatchers.IO) {
-    val root = root
-    if (!root.exists()) return@withContext 0L
-
-    root.walkTopDown()
-        .filter { it.isFile }
-        // Skip the half-written file: it is transient and not part of any
-        // gallery's size.
-        .filterNot { it.name.endsWith(".tmp") }
-        .sumOf { it.length() }
+    totalDownloadedBytesBlocking()
 }
 
 /** Deletes one gallery's folder, pages and metadata together. */

@@ -11,7 +11,10 @@ import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.repository.GalleryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +24,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -154,19 +159,27 @@ class ReaderViewModel @Inject constructor(
      * Opens a gallery that is on disk, without contacting the server.
      *
      * Image dimensions are read from each file's header on [Dispatchers.IO] via
-     * `inJustDecodeBounds`, allocating no pixel memory while still giving the
-     * pager exact slot aspect ratios before decoding begins.
+     * `inJustDecodeBounds` with bounded concurrency ([HEADER_DECODE_CONCURRENCY]),
+     * allocating no pixel memory while avoiding sequential FUSE `open()` stalls
+     * before the first frame renders.
      */
     private suspend fun loadFromDisk(onDisk: Map<Int, File>) {
         val pages = withContext(Dispatchers.IO) {
-            onDisk.toSortedMap().map { (number, file) ->
-                val (width, height) = decodeImageBounds(file)
-                ReaderPage(
-                    number = number,
-                    source = file,
-                    width = width,
-                    height = height,
-                )
+            val semaphore = Semaphore(HEADER_DECODE_CONCURRENCY)
+            coroutineScope {
+                onDisk.toSortedMap().map { (number, file) ->
+                    async {
+                        semaphore.withPermit {
+                            val (width, height) = decodeImageBounds(file)
+                            ReaderPage(
+                                number = number,
+                                source = file,
+                                width = width,
+                                height = height,
+                            )
+                        }
+                    }
+                }.awaitAll()
             }
         }
 
@@ -298,5 +311,8 @@ class ReaderViewModel @Inject constructor(
 
         /** True when the reader was opened from the downloads screen. */
         const val ARG_OFFLINE = "offline"
+
+        /** Bounded parallelism for reading image headers from external storage. */
+        private const val HEADER_DECODE_CONCURRENCY = 8
     }
 }

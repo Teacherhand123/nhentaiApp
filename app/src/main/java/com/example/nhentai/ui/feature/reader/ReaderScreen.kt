@@ -159,53 +159,55 @@ fun ReaderRoute(
     val scrimState = LocalStatusBarScrimState.current
     if (uiState.isImmersive) scrimState.HiddenWhileComposed()
 
-    when {
-        uiState.isLoading && !uiState.hasPages -> {
-            Box(
-                modifier = modifier.fillMaxSize().background(Color.Black),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(color = Color.White)
+    Box(modifier = modifier.fillMaxSize()) {
+        when {
+            uiState.isLoading && !uiState.hasPages -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = Color.White)
+                }
             }
-        }
 
-        uiState.isDownloadMissing && !uiState.hasPages -> {
-            Box(
-                modifier = modifier.fillMaxSize().background(Color.Black),
-                contentAlignment = Alignment.Center,
-            ) {
-                // The same empty state the network failures use, but built from a
-                // resource: the pages are gone from disk, which is not a server
-                // error and has a fixed explanation.
-                EmptyState(
-                    icon = Icons.Outlined.Delete,
-                    title = stringResource(R.string.reader_err_download_gone),
-                    description = null,
+            uiState.isDownloadMissing && !uiState.hasPages -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // The same empty state the network failures use, but built from a
+                    // resource: the pages are gone from disk, which is not a server
+                    // error and has a fixed explanation.
+                    EmptyState(
+                        icon = Icons.Outlined.Delete,
+                        title = stringResource(R.string.reader_err_download_gone),
+                        description = null,
+                    )
+                }
+            }
+
+            uiState.error != null && !uiState.hasPages -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ErrorState(
+                        error = uiState.error!!,
+                        onRetry = viewModel::load,
+                        modifier = Modifier.padding(24.dp),
+                    )
+                }
+            }
+
+            uiState.hasPages -> {
+                ReaderContent(
+                    state = uiState,
+                    onPageChanged = viewModel::onPageChanged,
+                    onToggleImmersive = viewModel::toggleImmersive,
+                    preferences = viewModel.preferences,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
-        }
-
-        uiState.error != null && !uiState.hasPages -> {
-            Box(
-                modifier = modifier.fillMaxSize().background(Color.Black),
-                contentAlignment = Alignment.Center,
-            ) {
-                ErrorState(
-                    error = uiState.error!!,
-                    onRetry = viewModel::load,
-                    modifier = Modifier.padding(24.dp),
-                )
-            }
-        }
-
-        uiState.hasPages -> {
-            ReaderContent(
-                state = uiState,
-                onPageChanged = viewModel::onPageChanged,
-                onToggleImmersive = viewModel::toggleImmersive,
-                preferences = viewModel.preferences,
-                modifier = modifier,
-            )
         }
     }
 }

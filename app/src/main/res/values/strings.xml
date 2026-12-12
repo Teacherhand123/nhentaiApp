@@ -240,6 +240,16 @@
     <string name="storage_downloads_empty">Nothing saved for offline reading.</string>
     <string name="storage_image_cache_title">Image cache</string>
     <string name="storage_image_cache_desc">%1$s of covers and pages</string>
+    <string name="storage_image_cache_desc_with_cap">Using %1$s of %2$s (covers and pages)</string>
+    <string name="storage_image_cache_empty_with_cap">Empty (cap %1$s)</string>
+    <string name="storage_image_cache_constraint">Limited by: %1$s</string>
+    <string name="storage_image_cache_pending_restart">Current session cap is %1$s; new cap applies on next launch.</string>
+    <string name="cache_constraint_configured_limit">Storage limit setting</string>
+    <string name="cache_constraint_unlimited_ceiling">Unlimited mode ceiling (6 GB)</string>
+    <string name="cache_constraint_remaining_quota">Storage limit minus downloads</string>
+    <string name="cache_constraint_minimum_floor">Minimum cache floor (128 MB)</string>
+    <string name="cache_constraint_device_total_space">Device storage capacity (3% of partition)</string>
+    <string name="cache_constraint_device_free_space">Low device free space (25% of available)</string>
     <string name="storage_empty">Empty.</string>
     <string name="storage_progress_title">Reading progress</string>
     <string name="storage_progress_empty">No gallery has a remembered page.</string>

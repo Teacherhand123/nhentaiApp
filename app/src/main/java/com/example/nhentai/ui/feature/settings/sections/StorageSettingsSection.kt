@@ -169,16 +169,54 @@ fun StorageSettingsSection(
 
         SettingsDivider()
 
-        SettingsRow(
-            title = stringResource(R.string.storage_image_cache_title),
-            description = if (state.hasImageCache) {
-                stringResource(
-                    R.string.storage_image_cache_desc,
-                    formatBytes(state.imageCacheBytes),
+        val cacheDescription = buildString {
+            if (state.effectiveImageCacheCapBytes > 0L) {
+                val capText = formatBytes(state.effectiveImageCacheCapBytes)
+                if (state.hasImageCache) {
+                    append(
+                        stringResource(
+                            R.string.storage_image_cache_desc_with_cap,
+                            formatBytes(state.imageCacheBytes),
+                            capText,
+                        ),
+                    )
+                } else {
+                    append(stringResource(R.string.storage_image_cache_empty_with_cap, capText))
+                }
+                append('\n')
+                append(
+                    stringResource(
+                        R.string.storage_image_cache_constraint,
+                        state.imageCacheConstraintSource.displayLabel(),
+                    ),
+                )
+                if (
+                    state.activeImageCacheCapBytes > 0L &&
+                    state.activeImageCacheCapBytes != state.effectiveImageCacheCapBytes
+                ) {
+                    append('\n')
+                    append(
+                        stringResource(
+                            R.string.storage_image_cache_pending_restart,
+                            formatBytes(state.activeImageCacheCapBytes),
+                        ),
+                    )
+                }
+            } else if (state.hasImageCache) {
+                append(
+                    stringResource(
+                        R.string.storage_image_cache_desc,
+                        formatBytes(state.imageCacheBytes),
+                    ),
                 )
             } else {
-                stringResource(R.string.storage_empty)
-            },
+                append(stringResource(R.string.storage_empty))
+            }
+        }
+
+        SettingsRow(
+            title = stringResource(R.string.storage_image_cache_title),
+            description = cacheDescription,
             icon = Icons.Outlined.Image,
             enabled = !state.isBusy,
             // Confirmed like the other two clears. Freeing a cache is cheap to

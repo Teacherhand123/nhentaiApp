@@ -1,6 +1,7 @@
 package com.example.nhentai
 
 import android.app.Application
+import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import coil3.ImageLoader
@@ -9,10 +10,17 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
+import com.example.nhentai.data.local.download.DownloadPaths
+import com.example.nhentai.data.local.download.totalDownloadedBytesBlocking
+import com.example.nhentai.data.preferences.StorageLimit
+import com.example.nhentai.data.preferences.StoragePreferences
+import com.example.nhentai.data.storage.DiskCacheBudgetResolver
 import com.example.nhentai.di.AppStartup
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Named
 
@@ -35,6 +43,12 @@ class NhentaiApplication :
 
     @Inject
     lateinit var appStartup: AppStartup
+
+    @Inject
+    lateinit var storagePreferences: StoragePreferences
+
+    @Inject
+    lateinit var downloadPaths: DownloadPaths
 
     /**
      * Builds the download workers with Hilt.
@@ -72,20 +86,65 @@ class NhentaiApplication :
                     .build()
             }
             .diskCache {
+                val cacheDirFile = DiskCacheBudgetResolver.cacheDir(this)
                 DiskCache.Builder()
-                    .directory(java.io.File(cacheDir, IMAGE_CACHE_DIR).toOkioPath())
-                    .maxSizePercent(DISK_CACHE_FRACTION)
+                    .directory(cacheDirFile.toOkioPath())
+                    .maxSizeBytes(resolveDiskCacheMaxBytes(cacheDirFile))
                     .build()
             }
             .crossfade(true)
             .build()
 
+    /**
+     * Bounds Coil's LRU disk cache proportionally to the configured [StorageLimit]
+     * (after subtracting existing downloaded bytes) while also respecting the
+     * device partition's total capacity and remaining free space so it evicts
+     * oldest entries smoothly instead of growing past the configured cap and
+     * getting wiped all at once on cold start.
+     */
+    internal fun resolveDiskCacheMaxBytes(cacheDirFile: File): Long {
+        val configuredLimit = runCatching {
+            runBlocking { storagePreferences.currentLimit() }
+        }.getOrDefault(StorageLimit.Default)
+
+        val downloadedBytes = if (configuredLimit.isUnlimited) {
+            0L
+        } else {
+            runCatching {
+                downloadPaths.totalDownloadedBytesBlocking()
+            }.getOrDefault(0L)
+        }
+
+        val budget = DiskCacheBudgetResolver.resolve(
+            configuredLimit = configuredLimit,
+            downloadedBytes = downloadedBytes,
+            cacheDirFile = cacheDirFile,
+        )
+        Log.i(
+            TAG,
+            "DiskCache cap=${budget.effectiveMaxBytes / MIB} MiB " +
+                "(source=${budget.constraintSource}, limit=${configuredLimit.label}, " +
+                "downloaded=${downloadedBytes / MIB} MiB, budget=${budget.budgetCapBytes / MIB} MiB, " +
+                "diskCap=${if (budget.totalSpaceCapBytes == Long.MAX_VALUE) "n/a" else "${budget.totalSpaceCapBytes / MIB} MiB"}, " +
+                "freeCap=${if (budget.freeSpaceCapBytes == Long.MAX_VALUE) "n/a" else "${budget.freeSpaceCapBytes / MIB} MiB"})",
+        )
+        return budget.effectiveMaxBytes
+    }
+
+    /**
+     * Scales the maximum disk cache ceiling proportionally for larger [StorageLimit]
+     * tiers: small tiers (<= 1 GiB) can use up to 100% of their quota when no
+     * downloads exist, while larger tiers (2 GiB..10 GiB) scale at 50% of the
+     * configured quota (1 GiB..5 GiB) so downloads and cache share headroom evenly.
+     */
+    internal fun tierDiskCacheCeilingBytes(limitBytes: Long): Long =
+        DiskCacheBudgetResolver.tierDiskCacheCeilingBytes(limitBytes)
+
     private companion object {
+        const val TAG = "NhentaiApp"
+        const val MIB = DiskCacheBudgetResolver.MIB
+
         /** Thumbnails dominate; 25% of the app heap is plenty and leaves room for the reader. */
         const val MEMORY_CACHE_FRACTION = 0.25
-
-        const val DISK_CACHE_FRACTION = 0.02
-
-        const val IMAGE_CACHE_DIR = "image_cache"
     }
 }

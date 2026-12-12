@@ -42,13 +42,14 @@ import javax.inject.Singleton
  *
  * OkHttp has no API for removing an interceptor, so the probe builds its client
  * from scratch, copying only what decides *whether a route exists*: the proxy and
- * the timeouts. Page downloads keep the full chain, `RetryBackoffInterceptor`
- * included, because a single failed page is genuinely worth retrying.
+ * the timeouts. Page downloads derive from `@Named("baseHttp")` with `User-Agent`
+ * and shorter timeouts (without `RetryBackoffInterceptor`), because
+ * `MangaDownloadWorker.fetchWithRetry` already owns the 3-attempt retry budget
+ * and checks `isStopped` cleanly between attempts.
  */
 @Singleton
 class ServerReachability @Inject constructor(
     @Named("baseHttp") baseClient: OkHttpClient,
-    @Named("mediaHttp") mediaClient: OkHttpClient,
     /**
      * The same base URL every other request uses.
      *
@@ -77,11 +78,23 @@ class ServerReachability @Inject constructor(
         .build()
 
     /**
-     * For page downloads: derived from `@Named("mediaHttp")` with shorter
-     * timeouts so it keeps `User-Agent`, retry backoff, and the shared pool
-     * without attaching API credentials or polluting `RateLimitRegistry`.
+     * For page downloads: derived from `@Named("baseHttp")` with `User-Agent`
+     * and shorter timeouts so it shares the connection pool without stacking
+     * `RetryBackoffInterceptor` on top of `MangaDownloadWorker.fetchWithRetry`,
+     * or attaching API credentials / polluting `RateLimitRegistry`.
      */
-    private val pageClient: OkHttpClient = mediaClient.newBuilder()
+    private val pageClient: OkHttpClient = baseClient.newBuilder()
+        .addInterceptor { chain ->
+            val original = chain.request()
+            val request = if (original.header("User-Agent") == null) {
+                original.newBuilder()
+                    .header("User-Agent", com.example.nhentai.BuildConfig.USER_AGENT)
+                    .build()
+            } else {
+                original
+            }
+            chain.proceed(request)
+        }
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
@@ -129,7 +142,7 @@ class ServerReachability @Inject constructor(
         !e.isConnectivityFailure()
     }
 
-    /** The client used for fetching pages: same proxy, shorter timeouts, retries. */
+    /** The client used for fetching pages: same proxy and pool, shorter timeouts, single-layer retry in worker. */
     fun downloadClient(): OkHttpClient = pageClient
 
     private companion object {

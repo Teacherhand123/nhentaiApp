@@ -2,6 +2,7 @@ package com.example.nhentai.data.repository
 
 import android.content.Context
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -150,20 +151,38 @@ class DownloadRepositoryImpl @Inject constructor(
             .mapNotNull { dir ->
                 val galleryId = dir.name.toLongOrNull() ?: return@mapNotNull null
 
-                val onDisk = paths.existingPages(galleryId)
-                    .count { it.value.length() > 0 }
+                val pagesMap = paths.existingPages(galleryId)
+                var onDisk = 0
+                var cover: File? = null
+                var lowestCoverPage = Int.MAX_VALUE
+                var folderBytes = 0L
+
+                for ((pageNumber, file) in pagesMap) {
+                    val length = file.length()
+                    if (length > 0L) {
+                        onDisk++
+                        folderBytes += length
+                        if (pageNumber < lowestCoverPage) {
+                            lowestCoverPage = pageNumber
+                            cover = file
+                        }
+                    }
+                }
                 if (onDisk == 0) return@mapNotNull null
 
                 // The metadata is preferred when present -- it carries the title,
                 // the page count and the tags, none of which can be recovered from
                 // the files. Without it the folder is still shown, described by the
                 // only things it can say about itself.
-                val cover = paths.coverFile(galleryId)
                 val meta = metaStore.readNow(galleryId)
                 if (meta != null) {
                     meta.toDomain(cover, onDisk)
                 } else {
-                    orphanedGallery(galleryId, onDisk, cover)
+                    val metaLength = paths.metaFile(galleryId)
+                        .takeIf { it.isFile }
+                        ?.length()
+                        ?: 0L
+                    orphanedGallery(galleryId, onDisk, cover, folderBytes + metaLength)
                 }
             }
             .sortedWith(
@@ -188,6 +207,7 @@ class DownloadRepositoryImpl @Inject constructor(
         galleryId: Long,
         pagesOnDisk: Int,
         coverFile: File?,
+        totalBytes: Long,
     ): DownloadedGallery =
         DownloadedGallery(
             galleryId = galleryId,
@@ -195,9 +215,9 @@ class DownloadRepositoryImpl @Inject constructor(
             title = "Gallery $galleryId",
             pageCount = 0,
             downloadedPages = pagesOnDisk,
-            // Counted rather than recorded: there is no metadata to read a size
-            // from, and the folder is the only source anyway.
-            totalBytes = paths.galleryBytes(galleryId),
+            // Counted in the same directory scan: there is no metadata to read a
+            // size from, and the folder is the only source anyway.
+            totalBytes = totalBytes,
             completedAt = 0,
             tags = emptyList(),
             coverFile = coverFile,
@@ -398,6 +418,11 @@ class DownloadRepositoryImpl @Inject constructor(
             .setInputData(workDataOf(MangaDownloadWorker.KEY_GALLERY_ID to galleryId))
             .addTag(DOWNLOAD_TAG)
             .addTag("$GALLERY_TAG_PREFIX$galleryId")
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                RETRY_BACKOFF_SECONDS,
+                TimeUnit.SECONDS,
+            )
             .setConstraints(
                 Constraints.Builder()
                     // Deliberately not `UNMETERED`: a download is something the user
@@ -544,6 +569,45 @@ class DownloadRepositoryImpl @Inject constructor(
     }
 
     override suspend fun totalBytes(): Long = paths.totalDownloadedBytes()
+
+    override suspend fun diskUsageSummary(): Pair<Long, Int> = withContext(Dispatchers.IO) {
+        val root = paths.root
+        if (!root.exists()) return@withContext 0L to 0
+
+        var bytes = 0L
+        var galleryCount = 0
+
+        root.listFiles().orEmpty().forEach { entry ->
+            if (entry.isDirectory) {
+                val galleryId = entry.name.toLongOrNull()
+                var hasNonEmptyPage = false
+                entry.listFiles().orEmpty().forEach { file ->
+                    if (file.isFile && !paths.isTransientFile(file)) {
+                        val length = file.length()
+                        bytes += length
+                        if (galleryId != null &&
+                            length > 0L &&
+                            !file.name.startsWith(".") &&
+                            file.nameWithoutExtension.toIntOrNull() != null
+                        ) {
+                            hasNonEmptyPage = true
+                        }
+                    } else if (file.isDirectory) {
+                        bytes += file.walkTopDown()
+                            .filter { it.isFile && !paths.isTransientFile(it) }
+                            .sumOf { it.length() }
+                    }
+                }
+                if (hasNonEmptyPage) {
+                    galleryCount++
+                }
+            } else if (entry.isFile && !paths.isTransientFile(entry)) {
+                bytes += entry.length()
+            }
+        }
+
+        bytes to galleryCount
+    }
 
     /**
      * True when every page of [galleryId] is on disk.
@@ -742,6 +806,16 @@ class DownloadRepositoryImpl @Inject constructor(
          * usual case, short enough not to feel stuck.
          */
         const val CANCEL_TIMEOUT_SECONDS = 5L
+
+        /**
+         * Initial backoff before WorkManager retries a partial gallery run.
+         *
+         * Set to WorkManager's 10-second minimum (`WorkRequest.MIN_BACKOFF_MILLIS`)
+         * with exponential backoff so transient page failures recover quickly
+         * (10s, 20s, 40s, 80s -- 2.5 minutes total across [MangaDownloadWorker.MAX_ATTEMPTS]
+         * runs) while still giving CDN rate limits time to cool down.
+         */
+        const val RETRY_BACKOFF_SECONDS = 10L
 
         /**
          * How long the change signals are allowed to settle before a re-read.
