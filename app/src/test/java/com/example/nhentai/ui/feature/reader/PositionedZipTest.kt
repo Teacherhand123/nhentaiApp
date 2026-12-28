@@ -3,6 +3,7 @@ package com.example.nhentai.ui.feature.reader
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder.LITTLE_ENDIAN
 import java.util.concurrent.CancellationException
@@ -12,6 +13,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -48,6 +50,27 @@ class PositionedZipTest {
     }
 
     @Test
+    fun persistentThumbnailKeysAgreeAcrossReadersAndInvalidateOnReplacement() {
+        val data = fixture()
+        val direct = ComicArchive(data.reader().entries(), "archiveA").pages.first()
+        val file = File.createTempFile("cache", ".cbz")
+        try {
+            file.writeBytes(data)
+            java.util.zip.ZipFile(file).use {
+                val reopened = ComicArchive(it, "archiveA").pages.first()
+                assertEquals(direct.thumbnailKey, reopened.thumbnailKey)
+                assertNotEquals(direct.cacheKey, reopened.cacheKey)
+                assertNotEquals(direct.thumbnailKey, ComicArchive(it, "archiveB").pages.first().thumbnailKey)
+            }
+        } finally {
+            file.delete()
+        }
+        deflated[0] = 42
+        val changed = ComicArchive(fixture().reader().entries(), "archiveA").pages.first()
+        assertNotEquals(direct.thumbnailKey, changed.thumbnailKey)
+    }
+
+    @Test
     fun handlesShortReadsLongCommentsAndIndependentStreams() {
         val archive = ComicArchive(fixture("x".repeat(65535)).reader(37).entries())
         assertEquals(2, archive.pages.size)
@@ -66,17 +89,52 @@ class PositionedZipTest {
     fun channelProbeAndImageReadsPreserveStreamPosition() {
         val file = File.createTempFile("positioned", ".cbz")
         try {
-            file.inputStream().use { assertNull(it.channel.positionedZip()) }
+            ArchiveSource { _, _, _, _ -> throw IOException("Pipe") }.use {
+                assertNull(it.positionedZip(0))
+                assertNull(it.positionedZip(100))
+            }
             file.writeBytes(fixture())
             file.inputStream().use { input ->
                 input.channel.position(17)
-                val archive = ComicArchive(requireNotNull(input.channel.positionedZip()).entries())
-                assertArrayEquals(deflated, archive.pages.first().open().use { it.readBytes() })
+                ArchiveSource { buffer, offset, bytes, pos ->
+                    input.channel.read(ByteBuffer.wrap(buffer, offset, bytes), pos)
+                }.use { source ->
+                    val archive = ComicArchive(requireNotNull(source.positionedZip(file.length())).entries())
+                    assertArrayEquals(deflated, archive.pages.first().open().use { it.readBytes() })
+                }
                 assertEquals(17L, input.channel.position())
             }
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun interruptedThumbnailDoesNotInvalidateOtherStreamsOrLaterPageReads() {
+        val data = fixture()
+        var interruptNext = false
+        val source = ArchiveSource { buffer, offset, bytes, pos ->
+            if (interruptNext) {
+                interruptNext = false
+                throw InterruptedIOException()
+            }
+            val n = minOf(bytes, 173)
+            data.copyInto(buffer, offset, pos.toInt(), pos.toInt() + n)
+            n
+        }
+        val archive = ComicArchive(requireNotNull(source.positionedZip(data.size.toLong())).entries())
+        source.use {
+            archive.pages.last().open().use { fullPage ->
+                archive.pages.first().open().use { thumbnail ->
+                    assertEquals(deflated[0].toInt(), thumbnail.read())
+                    interruptNext = true
+                    assertThrows(InterruptedIOException::class.java) { thumbnail.readBytes() }
+                }
+                assertArrayEquals(stored, fullPage.readBytes())
+            }
+            assertArrayEquals(deflated, archive.pages.first().open().use { it.readBytes() })
+        }
+        assertThrows(IOException::class.java) { archive.pages.first().open() }
     }
 
     @Test

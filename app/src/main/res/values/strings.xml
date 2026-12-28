@@ -104,6 +104,16 @@
     <string name="detail_err_download_generic">Could not start download</string>
 
     <!-- Reader -->
+    <string name="settings_overview_title">Thumbnail zoom levels</string>
+    <string name="settings_overview_summary">Thumbnails per row: %1$s</string>
+    <string name="settings_overview_hint">Choose the column counts for pinch zoom. Tap the page counter or pinch in to open the overview. Spread past the largest thumbnails to return to reading.</string>
+    <string name="settings_overview_empty">Choose at least one level.</string>
+    <string name="settings_overview_reset">Restore defaults</string>
+    <string name="reader_open_overview">Open page overview</string>
+    <string name="reader_seek">Go to page</string>
+    <string name="reader_fast_scroll">Scroll thumbnails</string>
+    <string name="reader_visible_range">%1$d–%2$d / %3$d</string>
+    <string name="reader_columns">%1$d per row</string>
     <string name="reader_cd_page_number">Page %1$d</string>
     <string name="reader_err_download_gone">This download is gone</string>
     <string name="reader_page_load_failed">Failed to load image</string>
@@ -495,4 +505,14 @@
     <string name="archive_open">Open ZIP / CBZ</string>
     <string name="archive_cache_full">Not enough free space to cache this archive. Free up storage and try again.</string>
     <string name="archive_read_error">Cannot read this archive. Choose an unencrypted ZIP or CBZ containing images.</string>
+    <string name="thumbs_group">Archive thumbnails</string>
+    <string name="thumbs_enable">Save thumbnails on device</string>
+    <string name="thumbs_description">Reuse previews when reopening a ZIP or CBZ. Turning this off removes saved thumbnails and keeps previews in memory only.</string>
+    <string name="thumbs_limit">Cache limit</string>
+    <string name="thumbs_effective">Effective limit %1$s, included in the app storage quota.</string>
+    <string name="thumbs_clear">Clear thumbnail cache</string>
+    <string name="thumbs_confirm">Free %1$s without affecting archives, downloads or reading progress.</string>
+    <string name="thumbs_custom">Custom size (positive integer)</string>
+    <string name="thumbs_hint">Space is used on demand. The least recently used previews are removed first. Unlimited still respects the app quota and device free space.</string>
+    <string name="storage_update_failed">Could not save storage settings</string>
 </resources>
